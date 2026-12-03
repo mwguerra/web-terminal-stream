@@ -36,6 +36,35 @@ describe('ConnectionVault', function () {
             ->and($raw)->not->toContain('SUPERSECRETKEY');
     });
 
+    it('keeps what the application said about the terminal beside its config', function () {
+        $vault = app(ConnectionVault::class);
+
+        $handle = $vault->put(
+            ['type' => 'ssh', 'host' => 'db-01'],
+            ['identifier' => 'server-terminal-42', 'metadata' => ['server_id' => '42']],
+        );
+
+        expect($vault->context($handle))->toBe(['identifier' => 'server-terminal-42', 'metadata' => ['server_id' => '42']])
+            // The config is still exactly the config: the context never rides in it.
+            ->and($vault->get($handle))->toBe(['type' => 'ssh', 'host' => 'db-01']);
+    });
+
+    it('has an empty context for a handle that was stored without one, or that is not yours', function () {
+        $vault = app(ConnectionVault::class);
+
+        Auth::setUser((new User)->forceFill(['id' => 1]));
+        $bare = $vault->put(['type' => 'ssh', 'host' => 'db-01']);
+        $described = $vault->put(['type' => 'ssh', 'host' => 'db-01'], ['identifier' => 'x', 'metadata' => ['a' => 1]]);
+
+        expect($vault->context($bare))->toBe(['identifier' => null, 'metadata' => []])
+            ->and($vault->context('nope'))->toBe(['identifier' => null, 'metadata' => []])
+            ->and($vault->context(''))->toBe(['identifier' => null, 'metadata' => []]);
+
+        Auth::setUser((new User)->forceFill(['id' => 2]));
+
+        expect($vault->context($described))->toBe(['identifier' => null, 'metadata' => []]);
+    });
+
     it('returns nothing for an unknown handle', function () {
         expect(app(ConnectionVault::class)->get('nope'))->toBe([])
             ->and(app(ConnectionVault::class)->get(''))->toBe([]);

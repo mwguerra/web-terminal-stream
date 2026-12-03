@@ -106,6 +106,8 @@ Server-side, the WebSocket close event terminates the bridge (kills the PTY) and
 
 There is deliberately **no command-level logging**: the stream is a raw byte pipe with no command boundaries to record.
 
+Those two events are the **browser's** account of a session: `connect()` is a Livewire call the page makes from `ws.onopen`, and a client that takes a token and opens the socket by hand never makes it. The **server's** account is `TerminalSessionStartedEvent`, dispatched by `ReactPhpWebSocketServer` right after `TerminalPtyBridge::start()` succeeded — the one point no session can avoid. What the application said about the terminal (`->log(identifier:, metadata:)`) reaches it server-side: `ConnectionVault::put($config, $context)` keeps it beside the config, both token issuers (`StreamTerminal::getWebSocketUrl()` and the `ws-token` route) copy it to a one-time `terminal-stream-ctx:{sessionId}` cache entry (`Security\SessionContext`, encrypted like the config), and the server pulls it when it announces the session. It is a separate entry so that a server still running the previous release reads the config exactly as before. Applications that audit shell access listen to this event, not to `TerminalConnectedEvent`.
+
 ## 8. The workspace: dynamic tiling on top of the same path
 
 `Schemas\Components\TerminalWorkspace` mounts `Livewire\StreamWorkspace` — a tmux-style container of N `StreamTerminal` children. Nothing in §§1–7 changes for a pane inside a workspace; the workspace only decides **which panes exist and where they sit**.

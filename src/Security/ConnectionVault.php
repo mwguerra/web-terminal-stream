@@ -33,9 +33,15 @@ final class ConnectionVault
     /**
      * Take custody of a resolved config and return the handle standing in for it.
      *
+     * `$context` is what the application said about this terminal (its log
+     * identifier and metadata). It stays here with the config, so the route
+     * that issues a token from a handle can hand it to the server that opens
+     * the session without ever taking it from the browser.
+     *
      * @param  array<string, mixed>  $config
+     * @param  array{identifier?: string|null, metadata?: array<string, mixed>}  $context
      */
-    public function put(array $config): string
+    public function put(array $config, array $context = []): string
     {
         if ($config === []) {
             return '';
@@ -46,6 +52,7 @@ final class ConnectionVault
         Cache::put($this->key($handle), encrypt([
             'owner' => $this->owner(),
             'config' => $config,
+            'context' => $context,
         ]), $this->ttl());
 
         return $handle;
@@ -61,6 +68,33 @@ final class ConnectionVault
      * @return array<string, mixed>
      */
     public function get(string $handle): array
+    {
+        $payload = $this->payload($handle, slide: true);
+
+        return is_array($payload['config'] ?? null) ? $payload['config'] : [];
+    }
+
+    /**
+     * What the application said about the terminal behind a handle — under the
+     * same rules as the config: nothing for an expired, tampered or foreign
+     * handle. A handle minted before contexts existed has none.
+     *
+     * @return array{identifier: string|null, metadata: array<string, mixed>}
+     */
+    public function context(string $handle): array
+    {
+        $context = $this->payload($handle, slide: false)['context'] ?? null;
+
+        return [
+            'identifier' => is_array($context) && is_string($context['identifier'] ?? null) ? $context['identifier'] : null,
+            'metadata' => is_array($context) && is_array($context['metadata'] ?? null) ? $context['metadata'] : [],
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function payload(string $handle, bool $slide): array
     {
         if ($handle === '') {
             return [];
@@ -82,9 +116,11 @@ final class ConnectionVault
             return [];
         }
 
-        Cache::put($this->key($handle), $stored, $this->ttl());
+        if ($slide) {
+            Cache::put($this->key($handle), $stored, $this->ttl());
+        }
 
-        return is_array($payload['config'] ?? null) ? $payload['config'] : [];
+        return $payload;
     }
 
     public function forget(string $handle): void

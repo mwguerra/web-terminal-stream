@@ -10,9 +10,12 @@ use Illuminate\Contracts\Encryption\Encrypter;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use MWGuerra\WebTerminalStream\Data\ConnectionConfig;
+use MWGuerra\WebTerminalStream\Events\TerminalSessionStartedEvent;
 use MWGuerra\WebTerminalStream\Metrics\ServerMetrics;
 use MWGuerra\WebTerminalStream\Security\ConnectionPolicy;
+use MWGuerra\WebTerminalStream\Security\SessionContext;
 use MWGuerra\WebTerminalStream\Services\TerminalLogger;
+use Psr\Http\Message\RequestInterface;
 use Ratchet\RFC6455\Handshake\RequestVerifier;
 use Ratchet\RFC6455\Handshake\ServerNegotiator;
 use Ratchet\RFC6455\Messaging\CloseFrameChecker;
@@ -341,7 +344,7 @@ class ReactPhpWebSocketServer
             $connectionConfig = ConnectionConfig::fromArray($configData);
             $shell = $this->config['shell'] ?? '/bin/bash';
 
-            $bridge = new TerminalPtyBridge($connectionConfig, $sessionId, $userId, $this->registry);
+            $bridge = $this->makeBridge($connectionConfig, $sessionId, $userId);
 
             // Timed because this is the blocking one: SSH connect + auth runs
             // synchronously on the loop, so every OTHER session on this worker
@@ -368,6 +371,8 @@ class ReactPhpWebSocketServer
 
         $this->metrics?->sessionOpened($this->connectionTypes[$id], $connectMs);
 
+        $this->announceSessionStarted($sessionId, $userId, $connectionConfig, $request, $conn);
+
         // Set up WebSocket message buffer for this connection.
         // expectMask = true because browser clients always mask frames.
         $this->buffers[$id] = new MessageBuffer(
@@ -383,6 +388,49 @@ class ReactPhpWebSocketServer
             },
             true, // expectMask: browser clients always send masked frames
         );
+    }
+
+    /**
+     * The bridge for a session. A seam for tests, which cannot open a PTY.
+     */
+    protected function makeBridge(ConnectionConfig $config, string $sessionId, int|string|null $userId): TerminalPtyBridge
+    {
+        return new TerminalPtyBridge($config, $sessionId, $userId, $this->registry);
+    }
+
+    /**
+     * Tell the application a shell is open — the one announcement no client
+     * can skip, because it is made by the process that opened it. A listener
+     * that throws must not take the loop (and every other session) with it,
+     * and must not close a session that is already running.
+     */
+    private function announceSessionStarted(
+        string $sessionId,
+        int|string|null $userId,
+        ConnectionConfig $config,
+        RequestInterface $request,
+        ConnectionInterface $conn,
+    ): void {
+        try {
+            $context = SessionContext::pull($sessionId, $this->encrypter);
+            $forwardedFor = trim($request->getHeaderLine('X-Forwarded-For'));
+            $remote = $conn->getRemoteAddress();
+
+            event(new TerminalSessionStartedEvent(
+                sessionId: $sessionId,
+                connectionType: $config->type,
+                host: $config->host,
+                port: $config->effectivePort(),
+                sshUsername: $config->username,
+                userId: $userId,
+                terminalIdentifier: $context['identifier'],
+                metadata: $context['metadata'],
+                remoteAddress: is_string($remote) && $remote !== '' ? (parse_url($remote, PHP_URL_HOST) ?: $remote) : null,
+                forwardedFor: $forwardedFor !== '' ? $forwardedFor : null,
+            ));
+        } catch (\Throwable $e) {
+            Log::error("[web-terminal-stream] a listener of the session-started event failed for session {$sessionId}: {$e->getMessage()}");
+        }
     }
 
     private function handleMessage(int $id, string $payload): void

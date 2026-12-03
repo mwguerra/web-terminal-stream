@@ -28,7 +28,10 @@ trait VaultsPaneConnections
             return $props;
         }
 
-        $props['connectionRef'] = app(ConnectionVault::class)->put((array) $props['connectionConfig']);
+        $props['connectionRef'] = app(ConnectionVault::class)->put((array) $props['connectionConfig'], [
+            'identifier' => is_string($props['logIdentifier'] ?? null) ? $props['logIdentifier'] : null,
+            'metadata' => is_array($props['logMetadata'] ?? null) ? $props['logMetadata'] : [],
+        ]);
         unset($props['connectionConfig']);
 
         return $props;

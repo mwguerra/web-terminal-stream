@@ -27,7 +27,10 @@ trait ResolvesTerminalProperties
     protected function resolveTerminalProperties(): array
     {
         return [
-            'connectionRef' => app(ConnectionVault::class)->put($this->getConnectionConfig()),
+            'connectionRef' => app(ConnectionVault::class)->put($this->getConnectionConfig(), [
+                'identifier' => $this->getLogIdentifier(),
+                'metadata' => $this->getLogMetadata(),
+            ]),
             'height' => $this->getHeight(),
             'title' => $this->getTitle(),
             'theme' => $this->getTheme(),

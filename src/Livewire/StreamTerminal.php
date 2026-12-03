@@ -15,6 +15,7 @@ use MWGuerra\WebTerminalStream\Events\TerminalConnectedEvent;
 use MWGuerra\WebTerminalStream\Events\TerminalDisconnectedEvent;
 use MWGuerra\WebTerminalStream\Security\ConnectionPolicy;
 use MWGuerra\WebTerminalStream\Security\ConnectionVault;
+use MWGuerra\WebTerminalStream\Security\SessionContext;
 use MWGuerra\WebTerminalStream\Services\TerminalLogger;
 
 class StreamTerminal extends Component
@@ -119,7 +120,10 @@ class StreamTerminal extends Component
         // the last place the config exists before Livewire serializes state.
         $this->connectionRef = $connectionRef !== ''
             ? $connectionRef
-            : app(ConnectionVault::class)->put($connectionConfig);
+            : app(ConnectionVault::class)->put($connectionConfig, [
+                'identifier' => $logIdentifier,
+                'metadata' => $logMetadata,
+            ]);
 
         $resolved = $connectionConfig !== [] ? $connectionConfig : $this->connectionConfig();
         $this->connectionType = (ConnectionType::tryFrom($resolved['type'] ?? 'local') ?? ConnectionType::Local)->value;
@@ -168,6 +172,11 @@ class StreamTerminal extends Component
         // Encrypted at rest so SSH credentials in the config are not readable
         // in whatever cache store the host uses; the server decrypts on pull.
         Cache::put("terminal-stream-pty:{$sessionId}", encrypt($config), $ttl);
+
+        // What this terminal is, for whoever audits the session the server is
+        // about to open. From the locked props: this component is what the
+        // application rendered, whatever the age of its vault handle.
+        SessionContext::store($sessionId, $this->logIdentifier, $this->logMetadata, (int) $ttl);
 
         $payload = json_encode([
             'userId' => auth()->id(),

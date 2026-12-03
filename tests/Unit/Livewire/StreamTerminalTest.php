@@ -8,6 +8,8 @@ use MWGuerra\WebTerminalStream\Enums\ConnectionType;
 use MWGuerra\WebTerminalStream\Events\TerminalConnectedEvent;
 use MWGuerra\WebTerminalStream\Events\TerminalDisconnectedEvent;
 use MWGuerra\WebTerminalStream\Livewire\StreamTerminal;
+use MWGuerra\WebTerminalStream\Security\ConnectionVault;
+use MWGuerra\WebTerminalStream\Security\SessionContext;
 
 describe('StreamTerminal', function () {
     it('can be mounted with default parameters', function () {
@@ -56,6 +58,56 @@ describe('StreamTerminal', function () {
                 'connectionConfig' => ['type' => 'local'],
                 'chrome' => 'full',
             ])->assertDontSeeHtml('data-wts-frameless-fill');
+        });
+    });
+
+    describe('session context', function () {
+        it('hands the server what the application said about the terminal when it issues a token', function () {
+            $component = Livewire::test(StreamTerminal::class, [
+                'connectionConfig' => ['type' => 'local'],
+                'logIdentifier' => 'server-terminal-42',
+                'logMetadata' => ['server_id' => '42'],
+            ]);
+
+            $issued = $component->instance()->getWebSocketUrl();
+
+            expect($issued)->toHaveKey('sessionId')
+                ->and(SessionContext::pull($issued['sessionId'], app('encrypter')))->toBe([
+                    'identifier' => 'server-terminal-42',
+                    'metadata' => ['server_id' => '42'],
+                ]);
+        });
+
+        it('describes the session from its own props even when the vault handle carries no context', function () {
+            // A page rendered by the previous release: its handle has a config
+            // and nothing else. The component still knows what it is.
+            $handle = app(ConnectionVault::class)->put(['type' => 'local']);
+
+            $component = Livewire::test(StreamTerminal::class, [
+                'connectionRef' => $handle,
+                'logIdentifier' => 'site-terminal-9',
+                'logMetadata' => ['server_id' => '42'],
+            ]);
+
+            $issued = $component->instance()->getWebSocketUrl();
+
+            expect(SessionContext::pull($issued['sessionId'], app('encrypter')))->toBe([
+                'identifier' => 'site-terminal-9',
+                'metadata' => ['server_id' => '42'],
+            ]);
+        });
+
+        it('stores the context in the vault with a config it takes custody of', function () {
+            $component = Livewire::test(StreamTerminal::class, [
+                'connectionConfig' => ['type' => 'local'],
+                'logIdentifier' => 'server-terminal-42',
+                'logMetadata' => ['server_id' => '42'],
+            ]);
+
+            expect(app(ConnectionVault::class)->context($component->get('connectionRef')))->toBe([
+                'identifier' => 'server-terminal-42',
+                'metadata' => ['server_id' => '42'],
+            ]);
         });
     });
 

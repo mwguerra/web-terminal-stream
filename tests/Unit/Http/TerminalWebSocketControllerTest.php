@@ -5,6 +5,8 @@ declare(strict_types=1);
 use Illuminate\Foundation\Auth\User;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Gate;
+use MWGuerra\WebTerminalStream\Security\ConnectionVault;
+use MWGuerra\WebTerminalStream\Security\SessionContext;
 
 describe('TerminalWebSocketController', function () {
     it('generates an encrypted token with correct payload', function () {
@@ -42,6 +44,43 @@ describe('TerminalWebSocketController', function () {
         // Stored encrypted — not the raw array — but decrypts to the config.
         expect($cached)->toBeString()
             ->and(decrypt($cached))->toBe(['type' => 'local', 'timeout' => 30]);
+    });
+
+    it('hands the server what the application said about the terminal, taken from the vault', function () {
+        $user = new User;
+        $user->id = 7;
+        $this->actingAs($user);
+
+        $handle = app(ConnectionVault::class)->put(
+            ['type' => 'local'],
+            ['identifier' => 'server-terminal-42', 'metadata' => ['server_id' => '42']],
+        );
+
+        // The request tries to describe the session itself: ignored.
+        $sessionId = $this->postJson(route('web-terminal-stream.ws-token'), [
+            'connectionRef' => $handle,
+            'logIdentifier' => 'somebody-else',
+            'logMetadata' => ['server_id' => '666'],
+            'context' => ['identifier' => 'somebody-else', 'metadata' => ['server_id' => '666']],
+        ])->assertOk()->json('sessionId');
+
+        expect(SessionContext::pull($sessionId, app('encrypter')))->toBe([
+            'identifier' => 'server-terminal-42',
+            'metadata' => ['server_id' => '42'],
+        ]);
+    });
+
+    it('stores no context for a client-supplied config', function () {
+        $user = new User;
+        $user->id = 7;
+        $this->actingAs($user);
+
+        $sessionId = $this->postJson(route('web-terminal-stream.ws-token'), [
+            'connectionConfig' => ['type' => 'local'],
+            'logMetadata' => ['server_id' => '666'],
+        ])->assertOk()->json('sessionId');
+
+        expect(Cache::has("terminal-stream-ctx:{$sessionId}"))->toBeFalse();
     });
 
     it('requires authentication', function () {

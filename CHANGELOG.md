@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-03
+
+### Added
+
+- **`TerminalSessionStartedEvent`: the server announces every shell it opens.** Until now the only "a session opened" signal was `TerminalConnectedEvent`, fired by `StreamTerminal::connect()` — a Livewire call the page makes from `ws.onopen`. A session needs only a token: someone who calls `getWebSocketUrl()` (or the `ws-token` route with the handle from their own page) and opens the WebSocket by hand gets a shell and never fires it, and calling `disconnect()`/`connect()` in a loop fires it with no session behind. An application auditing root shells on that event had a trail its own users could walk around (found in a review of a panel that does exactly that, 2026-12-03). The new event is dispatched by `ReactPhpWebSocketServer`, in the server process, right after the PTY/SSH session started, and carries the session id, connection type, host, port, SSH user, the user id as the application keys it, the socket peer and the handshake's `X-Forwarded-For`. A listener that throws is logged and never closes the session or the loop. See "Auditing who opened a shell" in the README.
+- **The terminal's log identifier and metadata reach the server without passing through the browser.** `ConnectionVault::put()` takes an optional context (`identifier`, `metadata`) and `ConnectionVault::context($handle)` reads it under the same ownership rule as the config; schema components, containers and a standalone mount store it. Both token issuers copy it to a one-time, encrypted `terminal-stream-ctx:{sessionId}` cache entry (`Security\SessionContext`) that the server pulls for the event. The `ws-token` route takes it from the vault only — nothing in the request can describe the session.
+
+### Changed
+
+- `ReactPhpWebSocketServer` builds its bridge through a protected `makeBridge()` (a seam for tests; behaviour unchanged).
+
+### Upgrade notes
+
+- Nothing to change. The context is a separate cache entry, so a server still running 1.1.x during a rolling deploy reads the config exactly as before; restart `terminal-stream:serve` to start announcing sessions.
+- If you audit terminal access on `TerminalConnectedEvent`, move the listener to `TerminalSessionStartedEvent`.
+
 ## [1.1.4] - 2026-09-07
 
 ### Fixed

@@ -839,6 +839,31 @@ Event::listen(TerminalConnectedEvent::class, function (TerminalConnectedEvent $e
 
 `MWGuerra\WebTerminalStream\Listeners\TerminalLogListener` is an opt-in event subscriber that writes the same log entries — don't register it if you keep the built-in direct logging enabled, or you'll get duplicates.
 
+#### Auditing who opened a shell: `TerminalSessionStartedEvent`
+
+`TerminalConnectedEvent` is fired by the Livewire component when the **browser** reports that its socket opened. That makes it a good UI signal and a poor audit trail: someone who asks for a token and opens the WebSocket by hand never makes that call, so the shell opens and the event does not fire.
+
+`TerminalSessionStartedEvent` is fired by the **WebSocket server**, in its own process, right after the PTY or SSH session started. No session can open without passing there, so this is the event to audit on:
+
+```php
+use MWGuerra\WebTerminalStream\Events\TerminalSessionStartedEvent;
+
+Event::listen(TerminalSessionStartedEvent::class, function (TerminalSessionStartedEvent $event) {
+    // $event->sessionId, ->connectionType, ->host, ->port, ->sshUsername, ->userId,
+    // ->terminalIdentifier, ->metadata   (what you set with ->log(identifier:, metadata:))
+    // ->remoteAddress                    (the socket's peer: your reverse proxy, if any)
+    // ->forwardedFor                     (the handshake's X-Forwarded-For, as received)
+});
+```
+
+Three things to know when you write that listener:
+
+- **It runs in the server process** (`terminal-stream:serve`), inside its event loop. There is no HTTP request and nobody is signed in: the account is `$event->userId`. Keep it short — while it runs, every session on that worker waits. A listener that throws is logged and does not close the session.
+- **`terminalIdentifier` and `metadata` never come from the browser.** They travel server-side with the session, from where the token was issued. They are empty for a token issued for a client-supplied config (`security.allow_client_supplied_connections`), which is one more reason to turn that off.
+- **`forwardedFor` is a header.** Trust it only when the server is reachable through your own reverse proxy and nothing else; otherwise use `remoteAddress`.
+
+Restart the server after deploying a listener: it is a long-running process and keeps the code it started with.
+
 ### The Logs resource
 
 The Filament **Terminal Logs** resource lists entries with filters (event type, connection type, user, terminal, date range), a detail view, and stats widgets:

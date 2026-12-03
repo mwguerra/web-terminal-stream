@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 use MWGuerra\WebTerminalStream\Security\ConnectionPolicy;
 use MWGuerra\WebTerminalStream\Security\ConnectionVault;
+use MWGuerra\WebTerminalStream\Security\SessionContext;
 
 class TerminalWebSocketController extends Controller
 {
@@ -26,6 +27,7 @@ class TerminalWebSocketController extends Controller
         // Preferred path: an opaque handle minted server-side, which the caller
         // cannot forge or point somewhere else. {@see ConnectionVault}
         $ref = $request->input('connectionRef');
+        $context = ['identifier' => null, 'metadata' => []];
 
         if (is_string($ref) && $ref !== '') {
             $config = app(ConnectionVault::class)->get($ref);
@@ -33,6 +35,10 @@ class TerminalWebSocketController extends Controller
             if ($config === []) {
                 abort(410, 'This terminal session is no longer valid. Reload the page to reconnect.');
             }
+
+            // Never from the request: what the application stored with the
+            // config when it rendered the terminal.
+            $context = app(ConnectionVault::class)->context($ref);
         } else {
             // Legacy path: the caller hands over a whole connection config. This
             // makes the app server dial wherever the CLIENT says, which with an
@@ -64,6 +70,7 @@ class TerminalWebSocketController extends Controller
         // Store connection config in cache (one-time retrieval). Encrypted so
         // any SSH credentials inside it are not readable at rest in the store.
         Cache::put("terminal-stream-pty:{$sessionId}", encrypt($config), $ttl);
+        SessionContext::store($sessionId, $context['identifier'], $context['metadata'], $ttl);
 
         $payload = json_encode([
             'userId' => $request->user()?->getAuthIdentifier(),
