@@ -278,7 +278,7 @@ interface SessionRecorder
 }
 ```
 
-- **Output only.** A recorder receives what the server handed to the browser's connection — valid UTF-8, in order, each piece once. What the person typed is never handed over, so a password typed at a prompt that does not echo is not in a recording. Output can still hold secrets (a `cat .env`): store a recording as you would store them, and tell the people whose sessions are recorded.
+- **Output only.** A recorder receives what the server handed to the browser's connection — valid UTF-8, in order, each piece once. What the person typed is never handed over, so a password typed at a prompt that does not echo is not in a recording. Output can still hold secrets (a `cat .env`): store a recording as you would store them, and tell the people whose sessions are recorded. Typed commands are part of it — the terminal echoes them; input that is not echoed (a password at a prompt) is not.
 - **It runs inside the terminal server**, between two reads of a session: append to a buffer and write in batches.
 - **A recorder that throws never costs anybody their session**: the recording of that session stops, a warning is logged, the terminal goes on. If your rule is "no recording, no session", refuse in your [session guard](#session-guard--limits-of-your-own-and-ending-a-session-that-lost-its-right).
 - `ended()` is called once for every recorded session, also after `output()` threw — but it is best effort: a process that is killed or crashes cannot call it. Make what `output()` receives durable on your own schedule.
