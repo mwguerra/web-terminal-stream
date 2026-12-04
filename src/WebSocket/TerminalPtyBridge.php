@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MWGuerra\WebTerminalStream\WebSocket;
 
+use MWGuerra\WebTerminalStream\Contracts\SshDialer;
 use MWGuerra\WebTerminalStream\Data\ConnectionConfig;
 use MWGuerra\WebTerminalStream\Enums\ConnectionType;
 use MWGuerra\WebTerminalStream\Security\HostKeyVerificationException;
@@ -99,11 +100,12 @@ class TerminalPtyBridge
     {
         $port = $this->config->port ?? 22;
 
-        $ssh = new InteractiveSsh(
-            $this->config->host,
-            $port,
-            $this->config->timeout
-        );
+        // The application may reach the host through something else (a
+        // bastion, a tunnel): the dialer says where the client connects, the
+        // config keeps naming the host for the key check and the events.
+        [$dialHost, $dialPort] = app(SshDialer::class)->dial($this->config);
+
+        $ssh = new InteractiveSsh($dialHost, $dialPort, $this->config->timeout);
 
         // Verify the server host key BEFORE authenticating. phpseclib does the
         // key exchange but trusts any key, so without this an outbound SSH

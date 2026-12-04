@@ -46,6 +46,23 @@ describe('TerminalWebSocketController', function () {
             ->and(decrypt($cached))->toBe(['type' => 'local', 'timeout' => 30]);
     });
 
+    it('drops a route the client sends and keeps the one the application stored', function () {
+        $user = new User;
+        $user->id = 1;
+        $this->actingAs($user);
+
+        $sessionId = $this->postJson(route('web-terminal-stream.ws-token'), [
+            'connectionConfig' => ['type' => 'local', 'route' => 'somewhere-else'],
+        ])->json('sessionId');
+
+        expect(decrypt(Cache::get("terminal-stream-pty:{$sessionId}")))->toBe(['type' => 'local']);
+
+        $handle = app(ConnectionVault::class)->put(['type' => 'local', 'route' => 'server-1']);
+        $sessionId = $this->postJson(route('web-terminal-stream.ws-token'), ['connectionRef' => $handle])->json('sessionId');
+
+        expect(decrypt(Cache::get("terminal-stream-pty:{$sessionId}"))['route'])->toBe('server-1');
+    });
+
     it('hands the server what the application said about the terminal, taken from the vault', function () {
         $user = new User;
         $user->id = 7;

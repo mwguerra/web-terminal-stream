@@ -26,6 +26,7 @@ readonly class ConnectionConfig
      * @param  int  $timeout  Connection/command timeout in seconds
      * @param  string|null  $workingDirectory  Working directory for command execution
      * @param  array<string, string>  $environment  Additional environment variables
+     * @param  string|null  $route  Opaque value for the application's SshDialer (how to reach the host); never shown
      */
     public function __construct(
         public ConnectionType $type,
@@ -38,6 +39,7 @@ readonly class ConnectionConfig
         public int $timeout = 10,
         public ?string $workingDirectory = null,
         public array $environment = [],
+        public ?string $route = null,
     ) {
         $this->validate();
     }
@@ -132,6 +134,7 @@ readonly class ConnectionConfig
             timeout: $config['timeout'] ?? 10,
             workingDirectory: $config['working_directory'] ?? null,
             environment: $config['environment'] ?? [],
+            route: is_string($config['route'] ?? null) ? $config['route'] : null,
         );
     }
 
@@ -197,7 +200,7 @@ readonly class ConnectionConfig
             'timeout' => $this->timeout,
             'working_directory' => $this->workingDirectory,
             'environment' => $this->environment,
-        ];
+        ] + ($this->route !== null ? ['route' => $this->route] : []);
     }
 
     /**

@@ -839,6 +839,18 @@ Event::listen(TerminalConnectedEvent::class, function (TerminalConnectedEvent $e
 
 `MWGuerra\WebTerminalStream\Listeners\TerminalLogListener` is an opt-in event subscriber that writes the same log entries — don't register it if you keep the built-in direct logging enabled, or you'll get duplicates.
 
+#### Reaching a server through a bastion or a private network
+
+By default the SSH client connects to the `host` and `port` of the connection config. An application whose servers are not reachable directly binds its own `Contracts\SshDialer`:
+
+```php
+use MWGuerra\WebTerminalStream\Contracts\SshDialer;
+
+$this->app->bind(SshDialer::class, MyTunnelDialer::class);
+```
+
+`dial(ConnectionConfig $config)` returns the address and port the client connects to — a forwarded local port, or a `unix://` socket with port 0. Put whatever the dialer needs to find its way in the config's `route` (an opaque string, kept server-side with the rest of the config). The config's `host` and `port` stay the ones the host key check, the events and the logs name. Binding nothing changes nothing. A `route` in a connection config handed over by the client (the legacy `connectionConfig` path) is dropped: only the application sets it.
+
 #### Auditing who opened a shell: `TerminalSessionStartedEvent`
 
 `TerminalConnectedEvent` is fired by the Livewire component when the **browser** reports that its socket opened. That makes it a good UI signal and a poor audit trail: someone who asks for a token and opens the WebSocket by hand never makes that call, so the shell opens and the event does not fire.

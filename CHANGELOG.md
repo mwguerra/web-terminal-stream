@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-04
+
+### Added
+
+- **`Contracts\SshDialer`: the application decides where the SSH client connects.** `TerminalPtyBridge` asks the bound dialer for the address and port it hands to the SSH client; the default (`WebSocket\DirectSshDialer`) returns the configured host and port, so nothing changes for an application that binds nothing. One that reaches its servers through a bastion or a private network binds its own and returns the forwarded address (a local port, or a `unix://` socket with port 0). The config's host and port stay the ones the host key check, the events and the logs name.
+- **`ConnectionConfig::$route` (`route` in the array form).** An opaque string the application's dialer understands (which server, which way in). It travels with the connection config, server-side, is left out of `toArray()`, and appears in `toTransportArray()` only when set — a config without a route has exactly the array it had before. The `ws-token` route drops a `route` from a client-supplied `connectionConfig`.
+
 ## [1.2.0] - 2026-12-03
 
 ### Added
