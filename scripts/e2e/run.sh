@@ -34,7 +34,10 @@ trap cleanup EXIT INT TERM
 (cd "$APP_DIR" && exec php artisan serve --host=127.0.0.1 --port=8000) > /dev/null 2>&1 &
 SERVE_PID=$!
 
-(cd "$APP_DIR" && exec php artisan terminal-stream:serve --host=127.0.0.1 --port=8091) > /dev/null 2>&1 &
+# WTS_E2E_SERVE_ARGS adds options to the server under test, e.g.
+# WTS_E2E_SERVE_ARGS="--isolation=process" to run every spec with a process per session.
+# shellcheck disable=SC2086
+(cd "$APP_DIR" && exec php artisan terminal-stream:serve --host=127.0.0.1 --port=8091 ${WTS_E2E_SERVE_ARGS:-}) > /dev/null 2>&1 &
 WS_PID=$!
 
 # Port-poll wait loop (no external wait-on dependency).

@@ -259,6 +259,51 @@ Because workers share nothing, **`max_connections` and `max_sessions_per_user` a
 
 **When to add workers.** Watch `sweep_ms` and `connect_ms` in the health widget below, not just the session count. The hard cap refuses at 100%, but the experience degrades well before it, so the useful trigger is sustained saturation above ~60%, or a `connect_ms` p95 that users would notice as a freeze.
 
+### One process per session (`isolation`)
+
+By default every session of a worker lives in that worker's process: one event loop, one address space. That is cheap and it is what most installations want. It also means the sessions share a fate — a bug that kills the process ends all of them, a session that makes the loop spin slows all of them, and the process holds every session's credentials at once.
+
+When the terminals belong to **different customers**, you can give each session a process of its own:
+
+```bash
+php artisan terminal-stream:serve --isolation=process      # or stream.isolation / WEB_TERMINAL_STREAM_ISOLATION=process
+```
+
+A small supervisor owns the listening socket. For every connection it forks, and the child serves that one session — the same handshake, token, origin check, guard, timers and close codes as always — and exits with it.
+
+What you get:
+
+- **A crash, a busy loop or a leak ends one session.** The supervisor logs `session process N ended abnormally` and carries on; nobody else notices.
+- **No process holds two sessions' credentials.** A child receives only its own session's configuration; the supervisor never decrypts a token and never opens a session.
+- **Nothing a client sends reaches the supervisor.** It accepts and forks; the bytes are read by the child.
+- **A blocking SSH handshake stalls only its own session** — the reason `--workers` exists is gone in this mode.
+
+What stays the same:
+
+- `max_connections` and `max_sessions_per_user` are still limits of the **whole server**: the supervisor counts **sessions** (connections that showed a valid token). A refused account limit is told to the person (close code `4005`); a full server answers with the same close code and the generic sentence. A connection costs a process before it shows a token, so at most 32 connections may be at the handshake at any moment, whatever the number of sessions (the next one gets `503`), and a connection that sends no valid handshake is dropped after 10 seconds.
+- Your [session guard](#session-guard--limits-of-your-own-and-ending-a-session-that-lost-its-right) is asked as before, and `$open` is **every session of the server**, not of one process.
+- One metrics file, published by the supervisor; the health widget reads it as one worker.
+- `SIGTERM` to the supervisor ends every session with the "server is restarting" close, then exits. A session process whose supervisor disappears ends itself.
+
+What it costs and needs:
+
+- **About 10 MB of memory per open session** (measured on a full Laravel application; the pages of the booted application are shared copy-on-write) and one fork per connection (a few milliseconds).
+- `ext-pcntl` and `ext-posix`; Linux or another Unix.
+- **Plain TCP**: end TLS in your reverse proxy. With `ssl_cert`/`ssl_key` set the command refuses to start in this mode.
+- `workers` = 1: every session already has its own process.
+- `max_connections` between 1 and 800 (one process and two descriptors per session; `0` = "no limit" is not offered here).
+- Size the service for it: memory (`sessions × ~10 MB`) and tasks (`TasksMax` under systemd counts every session process and every local shell).
+- **The supervisor must not hold connections.** It closes the database and Redis connections the application's boot opened before it forks, and opens none afterwards; each session process opens its own on first use and closes its database connection again every 10 seconds, so idle shells hold none. If your application opens something else at boot (a socket of your own), do not share it across the fork.
+- If you **published the config file** before 1.6, add the `isolation` key to it or pass `--isolation=process`; an environment variable alone is read only through the package's own config file.
+
+What to know before relying on it:
+
+- **Every session process is your application**: it holds the application key and can reach the cache, like the single process does. The isolation is between sessions — one session's process never holds another session's connection or credentials — not between a session and your application.
+- **A local shell runs as the server's user and inherits its session process's descriptors.** The line to the supervisor is closed for writing once the session opens, a process is admitted once and can never become somebody else's session, and what it may tell the supervisor is a closed list, each item once. In the instant between the shell starting and the session opening, a shell's own start-up files could still write one false line into the server's metrics (never into who a session belongs to). A process that was killed has its shell ended by the supervisor; a job that shell had moved to another process group is not. For terminals of different customers use SSH connections, as always.
+- **`sweep_ms` is empty in this mode** (there is no shared loop to measure): watch `live`, `refused` and the `session process N ended abnormally` log line instead.
+
+If the environment cannot do it, or the mode's name is mistyped, the command says why and exits — it never falls back to one process silently.
+
 ### Fleet metrics and the health widget
 
 Every worker publishes a snapshot — live sessions by type, SSH connect p50/p95, loop sweep p50/p95, refusals by reason, uptime — which the app reads without ever talking to a server process:
@@ -312,6 +357,7 @@ Read the numbers this way:
 | `WEB_TERMINAL_STREAM_IO_MODE` | `stream.io_mode` | `event` |
 | `WEB_TERMINAL_STREAM_BACKSTOP_SWEEP` | `stream.backstop_sweep_seconds` | `0.25` |
 | `WEB_TERMINAL_STREAM_WORKERS` | `stream.workers` | `1` |
+| `WEB_TERMINAL_STREAM_ISOLATION` | `stream.isolation` | `shared` |
 | `WEB_TERMINAL_STREAM_PING_INTERVAL` | `stream.ping_interval_seconds` (keepalive ping per open terminal; `0` = off) | `0` |
 | `WEB_TERMINAL_STREAM_SLOW_CLIENT_TIMEOUT` | `stream.slow_client_timeout_seconds` (close a session whose browser takes no output for this long; `0` = never) | `0` |
 | `WEB_TERMINAL_STREAM_REAUTHORIZE_INTERVAL` | `stream.reauthorize_interval_seconds` (how often the bound `SessionGuard` is asked whether each open session may continue; `0` = never) | `0` |
@@ -849,7 +895,7 @@ What to know:
 
 - **Nothing changes until you bind one.** The default guard allows everything and the interval ships at `0`.
 - **It runs in the terminal server process**, not in a web request: no signed-in user, no session, no tenant. Everything you need is on the `SessionDescriptor`: the user id, the connection type, host, port and SSH username, and what you passed to `->log(identifier:)` and `->logMetadata()` — which travel server-side and never through the browser. It carries no password and no key.
-- **`$open` is the sessions open on that server process.** With `--workers` each worker sees its own.
+- **`$open` is the sessions open on that server process.** With `--workers` each worker sees its own. With `--isolation=process` it is every session of the server.
 - **A guard that throws at the door refuses the session; a guard that throws on the timer keeps it** — a database that is down for a moment must not close every shell that is running something.
 - **The person is told why**: a refused session shows your sentence (up to 120 bytes), an ended one shows "your access to this terminal ended". The close codes are `4005` and `4004`.
 - `stillAllowed()` is called for every open session at every interval, on the server's event loop: keep it to a cheap lookup.

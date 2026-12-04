@@ -179,6 +179,7 @@ return [
         'shutdown' => 'O servidor de terminal está reiniciando. Reconecte em instantes.',
         'revoked' => 'Esta sessão foi encerrada porque o seu acesso a este terminal terminou.',
         'refused' => 'Este terminal não pode ser aberto agora.',
+        'user_limit' => '{1} Você já tem 1 terminal aberto, que é o limite. Feche-o e tente de novo.|[2,*] Você já tem :count terminais abertos, que é o limite. Feche um e tente de novo.',
     ],
 
     'metrics' => [

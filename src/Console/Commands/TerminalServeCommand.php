@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MWGuerra\WebTerminalStream\Console\Commands;
 
 use Illuminate\Console\Command;
+use MWGuerra\WebTerminalStream\WebSocket\Isolation\Supervisor;
 use MWGuerra\WebTerminalStream\WebSocket\ReactPhpProvider;
 use React\Socket\SocketServer;
 
@@ -16,7 +17,8 @@ class TerminalServeCommand extends Command
     protected $signature = 'terminal-stream:serve
                             {--host= : The host to bind to}
                             {--port= : The port to listen on}
-                            {--workers= : Worker processes sharing the port (default 1)}';
+                            {--workers= : Worker processes sharing the port (default 1)}
+                            {--isolation= : shared (default) or process: one process per session}';
 
     /**
      * The console command description.
@@ -49,6 +51,19 @@ class TerminalServeCommand extends Command
 
         $workers = (int) ($this->option('workers') ?: config('web-terminal-stream.stream.workers', 1));
 
+        $isolation = (string) ($this->option('isolation') ?: config('web-terminal-stream.stream.isolation', 'shared'));
+
+        if ($isolation === 'process') {
+            return $this->serveIsolated($host, (int) $port, $workers);
+        }
+
+        // A typo must not quietly run the mode that was not asked for.
+        if ($isolation !== 'shared') {
+            $this->error("Unknown isolation mode [{$isolation}]: use 'shared' or 'process'.");
+
+            return self::FAILURE;
+        }
+
         if ($workers > 1) {
             return $this->serveWithWorkers($host, (int) $port, $workers);
         }
@@ -60,6 +75,35 @@ class TerminalServeCommand extends Command
         $provider->start($host, (int) $port);
 
         return self::SUCCESS;
+    }
+
+    /**
+     * One process per session: a supervisor accepts and forks, and each
+     * session lives and dies in a process of its own. Asked for explicitly;
+     * when the environment cannot do it the command says why and stops —
+     * silently serving every session from one process would be the opposite
+     * of what was asked.
+     */
+    private function serveIsolated(string $host, int $port, int $workers): int
+    {
+        $unmet = Supervisor::unmet(
+            ['workers' => $workers] + (array) config('web-terminal-stream.stream', []),
+            function_exists('pcntl_fork'),
+            function_exists('posix_kill'),
+        );
+
+        if ($unmet !== []) {
+            foreach ($unmet as $reason) {
+                $this->error('[isolation=process] '.$reason);
+            }
+
+            return self::FAILURE;
+        }
+
+        $this->info("Starting WebSocket server on {$host}:{$port}, one process per session...");
+        $this->info('Press Ctrl+C to stop.');
+
+        return (new Supervisor($this->laravel, fn (string $line) => $this->line($line)))->run($host, $port);
     }
 
     /**

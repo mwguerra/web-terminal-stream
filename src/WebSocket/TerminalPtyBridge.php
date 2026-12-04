@@ -78,7 +78,13 @@ class TerminalPtyBridge
         }
 
         $this->process = proc_open(
-            "setsid {$shell} -il",
+            // exec: the process started here IS the shell. With a wrapper in
+            // between, ending the session ended the wrapper and left the
+            // shell running with nobody attached.
+            // A configured shell that is a command line of its own
+            // ("bash || sh") keeps the wrapper: exec would end at the first
+            // command that is missing.
+            (preg_match('#^[\w./-]+( [\w./=-]+)*$#', (string) $shell) === 1 ? 'exec ' : '')."setsid {$shell} -il",
             $descriptors,
             $this->pipes,
             $cwd,

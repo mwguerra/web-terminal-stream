@@ -143,6 +143,15 @@ return [
         // and max_connections 100, the fleet ceiling is 400.
         'workers' => env('WEB_TERMINAL_STREAM_WORKERS', 1),
 
+        // 'shared' (default): every session of a worker lives in that
+        // worker's process. 'process': a supervisor accepts each connection
+        // and forks; the session lives and dies in a process of its own, so a
+        // crash, a busy loop or a leak ends that session and no other, and no
+        // process holds two sessions' credentials. Needs ext-pcntl and
+        // ext-posix, plain TCP (TLS ends in your proxy) and workers = 1.
+        // About 10 MB per open session instead of a shared process.
+        'isolation' => env('WEB_TERMINAL_STREAM_ISOLATION', 'shared'),
+
         // Backstop sweep for event mode. phpseclib can hold decoded bytes in
         // its own buffer after the socket stops being readable, so a slow
         // sweep guarantees such output is still delivered. Lower = snappier

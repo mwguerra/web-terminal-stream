@@ -179,6 +179,7 @@ return [
         'shutdown' => 'The terminal server is restarting. Reconnect in a moment.',
         'revoked' => 'This session was closed because your access to this terminal ended.',
         'refused' => 'This terminal cannot be opened right now.',
+        'user_limit' => '{1} You already have 1 terminal open, the limit. Close it and try again.|[2,*] You already have :count terminals open, the limit. Close one and try again.',
     ],
 
     'metrics' => [

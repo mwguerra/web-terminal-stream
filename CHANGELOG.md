@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-04
+
+Nothing changes unless you ask for it: `stream.isolation` ships as `shared`, the server every earlier version ran.
+
+### Added
+
+- **One process per session** — `php artisan terminal-stream:serve --isolation=process` (or `stream.isolation`, `WEB_TERMINAL_STREAM_ISOLATION`). A supervisor accepts each connection and forks; the session lives and dies in a process of its own. A crash, a busy loop or a leak ends that session and no other; no process holds two sessions' credentials; nothing a client sends is read by the supervisor. `max_connections`, `max_sessions_per_user`, the session guard's `$open` and the metrics stay those of the whole server (the supervisor counts). Needs `ext-pcntl`, `ext-posix`, plain TCP and `workers` = 1; about 10 MB per open session. When the environment cannot do it the command says why and exits. See "One process per session" in the README.
+- `closed.user_limit` (en, pt_BR): what a person reads when their account is at its session limit in this mode.
+
+### Fixed
+
+- **A local shell could outlive its session.** The shell was started behind a `sh -c` wrapper; ending the session ended the wrapper and, where `/bin/sh` does not replace itself with its last command, left the shell running with nobody attached. The process started is now the shell itself (`exec setsid …`). SSH sessions were never affected.
+
+### Changed
+
+- `Metrics\ServerMetrics` is no longer `final` (the session processes relay their counts to the supervisor through a subclass).
+- `terminal-stream:serve --isolation=<anything but shared or process>` fails with a message instead of running `shared`.
+
 ## [1.5.0] - 2026-12-04
 
 Nothing changes for an installation that binds no guard: the default allows everything and the timer ships off.

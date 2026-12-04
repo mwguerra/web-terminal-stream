@@ -25,7 +25,7 @@ namespace MWGuerra\WebTerminalStream\Metrics;
  *   loop's own heartbeat — if it climbs, the worker is saturated.
  * - `refused`: capacity actually denied to a user. Never silent.
  */
-final class ServerMetrics
+class ServerMetrics
 {
     private const SAMPLE_CAP = 256;
 
