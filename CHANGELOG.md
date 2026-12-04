@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-04
+
+Nothing changes for an installation that binds no guard: the default allows everything and the timer ships off.
+
+### Added
+
+- **`Contracts\SessionGuard`** — the application's say over sessions, asked by the server process. `refusal()` runs once before a shell is opened and may refuse it with a sentence the person reads (limits per team, per customer, per target machine, counted over the sessions already open); `stillAllowed()` runs every `stream.reauthorize_interval_seconds` (new, default `0` = never) for each open session and ends the ones it no longer allows — an account disabled or a role removed no longer keeps a shell for the rest of its lifetime. The default binding, `Security\OpenSessionGuard`, allows everything.
+- **`Data\SessionDescriptor`** — what the guard is given: session id, user id, connection type, host, port, SSH username, the terminal's identifier and metadata, start time. No credential.
+- Close codes `4004` (ended by the guard) and `4005` (refused by the guard, with the application's sentence as the reason), both explained by the terminal; `ReactPhpWebSocketServer::openSessions()` and `reauthorize()`.
+- `refused_by_application` in each worker's metrics: refusals by the guard, counted apart from `refused_total` (capacity denied — what the health widget reads as "add workers").
+- A refusal's sentence loses its control and format characters before it is sent, and the page strips them again before writing it into the terminal.
+- A guard that fails on the timer is logged once per session (as an error) until it answers again; one that fails at the door refuses with code `4005` and a log line of its own, so it is not mistaken for a failed login.
+
 ## [1.4.1] - 2026-12-04
 
 ### Fixed

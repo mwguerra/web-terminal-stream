@@ -38,6 +38,8 @@ final class ServerMetrics
     /** @var array<string, int> */
     private array $refused = [];
 
+    private int $refusedByApplication = 0;
+
     /** @var array<string, int> live session count per connection type */
     private array $byType = [];
 
@@ -82,6 +84,15 @@ final class ServerMetrics
     /**
      * @return array<string, mixed>
      */
+    /**
+     * A session the application's own guard refused. Kept out of `refused`:
+     * that one means "capacity was denied", and its cure is more workers.
+     */
+    public function refusedByApplication(): void
+    {
+        $this->refusedByApplication++;
+    }
+
     public function snapshot(int $live): array
     {
         return [
@@ -95,6 +106,7 @@ final class ServerMetrics
             'live_by_type' => array_filter($this->byType, static fn (int $n): bool => $n > 0),
             'refused' => $this->refused,
             'refused_total' => array_sum($this->refused),
+            'refused_by_application' => $this->refusedByApplication,
             'connect_ms' => self::percentiles($this->connectMs),
             'sweep_ms' => self::percentiles($this->sweepMs),
         ];

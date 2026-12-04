@@ -168,6 +168,13 @@ return [
         // that; 120 is a good value.
         'slow_client_timeout_seconds' => env('WEB_TERMINAL_STREAM_SLOW_CLIENT_TIMEOUT', 0),
 
+        // Re-authorization. Every this many seconds the server asks the bound
+        // Contracts\SessionGuard whether each open session may continue, and
+        // ends the ones it no longer allows (an account disabled, a role
+        // removed). 0 (the default) = never ask; the default guard allows
+        // everything anyway. 30 is a good value with a guard of your own.
+        'reauthorize_interval_seconds' => env('WEB_TERMINAL_STREAM_REAUTHORIZE_INTERVAL', 0),
+
         'max_session_lifetime' => 3600,
         'signed_url_ttl' => 300,
 

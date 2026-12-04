@@ -21,6 +21,7 @@ use React\Stream\WritableStreamInterface;
 */
 
 require_once __DIR__.'/Support/WebSocketServerHelpers.php';
+require_once __DIR__.'/Support/SessionStartedHelpers.php';
 
 uses(TestCase::class)->in('Feature', 'Unit', 'Integration/Ssh', 'Integration/LocalPty');
 

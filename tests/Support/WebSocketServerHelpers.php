@@ -65,8 +65,13 @@ function recordingLoop(): LoopInterface
             };
         }
 
+        /** @var list<array{float, callable}> */
+        public array $periodic = [];
+
         public function addPeriodicTimer($interval, $callback)
         {
+            $this->periodic[] = [(float) $interval, $callback];
+
             return $this->addTimer($interval, $callback);
         }
 

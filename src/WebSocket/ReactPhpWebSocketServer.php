@@ -8,7 +8,9 @@ use GuzzleHttp\Psr7\Message;
 use Illuminate\Contracts\Encryption\Encrypter;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use MWGuerra\WebTerminalStream\Contracts\SessionGuard;
 use MWGuerra\WebTerminalStream\Data\ConnectionConfig;
+use MWGuerra\WebTerminalStream\Data\SessionDescriptor;
 use MWGuerra\WebTerminalStream\Events\TerminalSessionStartedEvent;
 use MWGuerra\WebTerminalStream\Metrics\ServerMetrics;
 use MWGuerra\WebTerminalStream\Security\ConnectionPolicy;
@@ -93,6 +95,20 @@ class ReactPhpWebSocketServer
 
     public const CLOSE_SHUTDOWN = 1001;
 
+    /** The application's guard ended a session that was open. */
+    public const CLOSE_REVOKED = 4004;
+
+    /** The application's guard refused a session before it opened. */
+    public const CLOSE_REFUSED = 4005;
+
+    private ?SessionGuard $guard = null;
+
+    /** @var array<int, SessionDescriptor> */
+    private array $descriptors = [];
+
+    /** @var array<int, true> sessions whose last guard question threw */
+    private array $guardFailing = [];
+
     public function __construct(
         PtySessionRegistry $registry,
         Encrypter $encrypter,
@@ -124,6 +140,15 @@ class ReactPhpWebSocketServer
     {
         $this->loop = $loop;
         $this->ioMode = $ioMode === 'poll' ? 'poll' : 'event';
+    }
+
+    /**
+     * The application's say over sessions (see SessionGuard). Without one,
+     * nothing is asked.
+     */
+    public function useGuard(SessionGuard $guard): void
+    {
+        $this->guard = $guard;
     }
 
     public function isEventDriven(): bool
@@ -369,6 +394,40 @@ class ReactPhpWebSocketServer
             $connectionConfig = ConnectionConfig::fromArray($configData);
             $shell = $this->config['shell'] ?? '/bin/bash';
 
+            $context = SessionContext::pull($sessionId, $this->encrypter);
+            $descriptor = new SessionDescriptor(
+                sessionId: $sessionId,
+                connectionType: $connectionConfig->type,
+                userId: $userId,
+                host: $connectionConfig->host,
+                port: $connectionConfig->effectivePort(),
+                sshUsername: $connectionConfig->username,
+                terminalIdentifier: $context['identifier'],
+                metadata: $context['metadata'],
+                startedAt: time(),
+            );
+
+            // The application's own limits, before a shell exists. A guard
+            // that throws refuses: the catch below ends the connection.
+            try {
+                $refusal = $this->guard?->refusal($descriptor, array_values($this->descriptors));
+            } catch (\Throwable $e) {
+                // Not a failed login: say which of the two it was.
+                Log::error("[web-terminal-stream] the session guard failed at the door for session {$sessionId}; the session is refused: {$e->getMessage()}");
+                $refusal = '';
+            }
+
+            if ($refusal !== null) {
+                $reason = self::closeReason($refusal);
+                // Counted apart from capacity refusals: adding workers does
+                // not lift a limit the application chose.
+                $this->metrics?->refusedByApplication();
+                Log::warning("[web-terminal-stream] the application refused session {$sessionId}: {$reason}");
+                $this->endConnection($conn, self::CLOSE_REFUSED, $reason);
+
+                return;
+            }
+
             $bridge = $this->makeBridge($connectionConfig, $sessionId, $userId);
 
             // Timed because this is the blocking one: SSH connect + auth runs
@@ -391,6 +450,7 @@ class ReactPhpWebSocketServer
         $this->userIds[$id] = $userId;
         $this->startedAt[$id] = time();
         $this->sessionIds[$id] = $sessionId;
+        $this->descriptors[$id] = $descriptor;
         $this->connectionTypes[$id] = is_string($configData['type'] ?? null) ? $configData['type'] : 'local';
 
         // From here the loop owns the wakeups for this session.
@@ -398,7 +458,7 @@ class ReactPhpWebSocketServer
 
         $this->metrics?->sessionOpened($this->connectionTypes[$id], $connectMs);
 
-        $this->announceSessionStarted($sessionId, $userId, $connectionConfig, $request, $conn);
+        $this->announceSessionStarted($descriptor, $request, $conn);
 
         // Set up WebSocket message buffer for this connection.
         // expectMask = true because browser clients always mask frames.
@@ -432,31 +492,28 @@ class ReactPhpWebSocketServer
      * and must not close a session that is already running.
      */
     private function announceSessionStarted(
-        string $sessionId,
-        int|string|null $userId,
-        ConnectionConfig $config,
+        SessionDescriptor $session,
         RequestInterface $request,
         ConnectionInterface $conn,
     ): void {
         try {
-            $context = SessionContext::pull($sessionId, $this->encrypter);
             $forwardedFor = trim($request->getHeaderLine('X-Forwarded-For'));
             $remote = $conn->getRemoteAddress();
 
             event(new TerminalSessionStartedEvent(
-                sessionId: $sessionId,
-                connectionType: $config->type,
-                host: $config->host,
-                port: $config->effectivePort(),
-                sshUsername: $config->username,
-                userId: $userId,
-                terminalIdentifier: $context['identifier'],
-                metadata: $context['metadata'],
+                sessionId: $session->sessionId,
+                connectionType: $session->connectionType,
+                host: $session->host,
+                port: $session->port,
+                sshUsername: $session->sshUsername,
+                userId: $session->userId,
+                terminalIdentifier: $session->terminalIdentifier,
+                metadata: $session->metadata,
                 remoteAddress: is_string($remote) && $remote !== '' ? (parse_url($remote, PHP_URL_HOST) ?: $remote) : null,
                 forwardedFor: $forwardedFor !== '' ? $forwardedFor : null,
             ));
         } catch (\Throwable $e) {
-            Log::error("[web-terminal-stream] a listener of the session-started event failed for session {$sessionId}: {$e->getMessage()}");
+            Log::error("[web-terminal-stream] a listener of the session-started event failed for session {$session->sessionId}: {$e->getMessage()}");
         }
     }
 
@@ -530,6 +587,8 @@ class ReactPhpWebSocketServer
             $this->sessionIds[$id],
             $this->connectionTypes[$id],
             $this->utf8Tails[$id],
+            $this->descriptors[$id],
+            $this->guardFailing[$id],
             $this->paused[$id],
         );
     }
@@ -935,6 +994,62 @@ class ReactPhpWebSocketServer
                 $this->closeSession($id, self::CLOSE_LIFETIME, 'session lifetime reached');
             }
         }
+    }
+
+    /**
+     * Ask the application's guard whether each open session may continue, and
+     * end the ones it no longer allows. A guard that throws keeps the session.
+     */
+    public function reauthorize(): void
+    {
+        if ($this->guard === null) {
+            return;
+        }
+
+        foreach ($this->descriptors as $id => $session) {
+            try {
+                $allowed = $this->guard->stillAllowed($session);
+            } catch (\Throwable $e) {
+                // Once per session until the guard answers again: a guard
+                // that is down must not write a line per shell per interval.
+                if (! isset($this->guardFailing[$id])) {
+                    $this->guardFailing[$id] = true;
+                    Log::error("[web-terminal-stream] the session guard failed for session {$session->sessionId}; the session stays open until it answers: {$e->getMessage()}");
+                }
+
+                continue;
+            }
+
+            unset($this->guardFailing[$id]);
+
+            if (! $allowed) {
+                Log::info("[web-terminal-stream] ending session {$session->sessionId}: no longer allowed by the application");
+                $this->closeSession($id, self::CLOSE_REVOKED, 'access revoked');
+            }
+        }
+    }
+
+    /**
+     * The sessions open on this process, as the guard sees them.
+     *
+     * @return list<SessionDescriptor>
+     */
+    public function openSessions(): array
+    {
+        return array_values($this->descriptors);
+    }
+
+    /**
+     * A Close frame's reason is at most 123 bytes of valid UTF-8.
+     */
+    public static function closeReason(string $reason): string
+    {
+        // No control or format characters: the sentence may be written into
+        // a terminal, and it may carry a name somebody else chose.
+        $reason = preg_replace('/[\p{Cc}\p{Cf}]+/u', ' ', mb_scrub($reason, 'UTF-8')) ?? '';
+        $reason = trim(preg_replace('/\s+/u', ' ', $reason) ?? '');
+
+        return mb_strcut($reason, 0, 120, 'UTF-8');
     }
 
     /**

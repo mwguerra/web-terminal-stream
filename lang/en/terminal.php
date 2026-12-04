@@ -177,6 +177,8 @@ return [
         'slow_client' => 'This session was closed because the browser stopped receiving its output.',
         'error' => 'The session was closed after an error.',
         'shutdown' => 'The terminal server is restarting. Reconnect in a moment.',
+        'revoked' => 'This session was closed because your access to this terminal ended.',
+        'refused' => 'This terminal cannot be opened right now.',
     ],
 
     'metrics' => [

@@ -177,6 +177,8 @@ return [
         'slow_client' => 'Esta sessão foi encerrada porque o navegador parou de receber a saída.',
         'error' => 'A sessão foi encerrada depois de um erro.',
         'shutdown' => 'O servidor de terminal está reiniciando. Reconecte em instantes.',
+        'revoked' => 'Esta sessão foi encerrada porque o seu acesso a este terminal terminou.',
+        'refused' => 'Este terminal não pode ser aberto agora.',
     ],
 
     'metrics' => [

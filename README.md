@@ -312,8 +312,9 @@ Read the numbers this way:
 | `WEB_TERMINAL_STREAM_IO_MODE` | `stream.io_mode` | `event` |
 | `WEB_TERMINAL_STREAM_BACKSTOP_SWEEP` | `stream.backstop_sweep_seconds` | `0.25` |
 | `WEB_TERMINAL_STREAM_WORKERS` | `stream.workers` | `1` |
-| `WEB_TERMINAL_STREAM_PING_INTERVAL` | `stream.ping_interval_seconds` (keepalive ping per open terminal; `0` = off) | `30` |
-| `WEB_TERMINAL_STREAM_SLOW_CLIENT_TIMEOUT` | `stream.slow_client_timeout_seconds` (close a session whose browser takes no output for this long; `0` = never) | `120` |
+| `WEB_TERMINAL_STREAM_PING_INTERVAL` | `stream.ping_interval_seconds` (keepalive ping per open terminal; `0` = off) | `0` |
+| `WEB_TERMINAL_STREAM_SLOW_CLIENT_TIMEOUT` | `stream.slow_client_timeout_seconds` (close a session whose browser takes no output for this long; `0` = never) | `0` |
+| `WEB_TERMINAL_STREAM_REAUTHORIZE_INTERVAL` | `stream.reauthorize_interval_seconds` (how often the bound `SessionGuard` is asked whether each open session may continue; `0` = never) | `0` |
 | `WEB_TERMINAL_STREAM_METRICS_INTERVAL` | `stream.metrics_interval_seconds` | `5` |
 | `WEB_TERMINAL_STREAM_METRICS_STALE_AFTER` | `metrics.stale_after_seconds` | `30` |
 
@@ -801,6 +802,62 @@ Gate::define('useStreamTerminal', fn ($user) => $user->isAdmin());
 ```
 
 No Gate defined = allowed (protect your pages regardless).
+
+### Session guard — limits of your own, and ending a session that lost its right
+
+The gate above decides who may open a terminal page. Two questions remain that only the server process can answer for a shell that is about to open, or already is:
+
+- **May one more session open?** `max_connections` and `max_sessions_per_user` are the package's limits. A limit per team, per customer or per target machine is yours.
+- **May this open session continue?** A shell opened an hour ago by someone whose account was disabled ten minutes ago is still a shell.
+
+Bind a `Contracts\SessionGuard` and the server asks it:
+
+```php
+use MWGuerra\WebTerminalStream\Contracts\SessionGuard;
+use MWGuerra\WebTerminalStream\Data\SessionDescriptor;
+
+final class TeamGuard implements SessionGuard
+{
+    // Once, before the shell is opened. A sentence refuses (the person reads it); null lets it open.
+    public function refusal(SessionDescriptor $session, array $open): ?string
+    {
+        $team = $session->metadata['team_id'] ?? null;
+        $sameTeam = array_filter($open, fn (SessionDescriptor $other) => ($other->metadata['team_id'] ?? null) === $team);
+
+        return count($sameTeam) >= 5 ? 'Your team already has five terminals open.' : null;
+    }
+
+    // Every `reauthorize_interval_seconds`, for each open session. False ends it.
+    public function stillAllowed(SessionDescriptor $session): bool
+    {
+        // A session with no account (local use, a guest terminal) is not this rule's to end.
+        return $session->userId === null
+            || User::whereKey($session->userId)->where('active', true)->exists();
+    }
+}
+
+// In a service provider
+$this->app->bind(SessionGuard::class, TeamGuard::class);
+```
+
+```php
+// config/web-terminal-stream.php → stream
+'reauthorize_interval_seconds' => 30, // 0 (the default) = never ask
+```
+
+What to know:
+
+- **Nothing changes until you bind one.** The default guard allows everything and the interval ships at `0`.
+- **It runs in the terminal server process**, not in a web request: no signed-in user, no session, no tenant. Everything you need is on the `SessionDescriptor`: the user id, the connection type, host, port and SSH username, and what you passed to `->log(identifier:)` and `->logMetadata()` — which travel server-side and never through the browser. It carries no password and no key.
+- **`$open` is the sessions open on that server process.** With `--workers` each worker sees its own.
+- **A guard that throws at the door refuses the session; a guard that throws on the timer keeps it** — a database that is down for a moment must not close every shell that is running something.
+- **The person is told why**: a refused session shows your sentence (up to 120 bytes), an ended one shows "your access to this terminal ended". The close codes are `4005` and `4004`.
+- `stillAllowed()` is called for every open session at every interval, on the server's event loop: keep it to a cheap lookup.
+- **A guard that keeps failing ends nobody.** The server process lives for days: make sure what the guard uses reconnects (Laravel's database connections do), and watch the log — a failing guard is logged once per session, as an error.
+- **A refusal comes after the WebSocket opened**, because a browser cannot read why an HTTP upgrade was refused. The page therefore fires `TerminalConnectedEvent` (and writes its connection log row) for a session that is refused a moment later. Audit on `TerminalSessionStartedEvent`, which the server fires only for a shell that really opened.
+- **The token is spent by a refusal.** The bundled page asks for a new one on every connect; a client of your own must do the same.
+- **Refusals by your guard are counted apart** (`refused_by_application` in each worker's metrics file), not in `refused_total`: that one means capacity was denied, and the health widget reads it as "add workers".
+- Control characters are removed from the sentence before it is sent, so a name somebody else chose cannot write escape sequences into the person's terminal.
 
 ## Logging & Auditing
 

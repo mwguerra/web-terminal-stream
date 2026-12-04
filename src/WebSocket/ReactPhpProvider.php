@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace MWGuerra\WebTerminalStream\WebSocket;
 
 use Illuminate\Contracts\Foundation\Application;
+use MWGuerra\WebTerminalStream\Contracts\SessionGuard;
 use MWGuerra\WebTerminalStream\Metrics\ServerMetrics;
 use MWGuerra\WebTerminalStream\Services\TerminalLogger;
 use React\EventLoop\Loop;
+use React\EventLoop\LoopInterface;
 use React\Socket\ConnectionInterface;
 use React\Socket\SocketServer;
 
@@ -136,6 +138,8 @@ class ReactPhpProvider implements WebSocketProviderInterface
             $server->reapStalled($stalledAfter);
         });
 
+        $this->attachGuard($server, $loop, $config);
+
         // Keepalive: a ping per open terminal, so a proxy's read timeout does
         // not cut a shell that is only waiting on a silent command. 0 = off.
         $pingEvery = (float) ($config['ping_interval_seconds'] ?? 0);
@@ -169,6 +173,29 @@ class ReactPhpProvider implements WebSocketProviderInterface
         }
 
         $loop->run();
+    }
+
+    /**
+     * The application's say over sessions. Without a bound guard nothing is
+     * asked, and the timer exists only when the application set an interval.
+     *
+     * @param  array<string, mixed>  $config
+     */
+    public function attachGuard(ReactPhpWebSocketServer $server, LoopInterface $loop, array $config): void
+    {
+        if (! $this->app->bound(SessionGuard::class)) {
+            return;
+        }
+
+        $server->useGuard($this->app->make(SessionGuard::class));
+
+        $every = (float) ($config['reauthorize_interval_seconds'] ?? 0);
+
+        if ($every > 0) {
+            $loop->addPeriodicTimer(max(1.0, $every), function () use ($server): void {
+                $server->reauthorize();
+            });
+        }
     }
 
     public function stop(): void

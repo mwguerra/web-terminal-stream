@@ -37,6 +37,8 @@
             4001 => __('web-terminal-stream::terminal.closed.lifetime'),
             4002 => __('web-terminal-stream::terminal.closed.slow_client'),
             4003 => __('web-terminal-stream::terminal.closed.error'),
+            4004 => __('web-terminal-stream::terminal.closed.revoked'),
+            4005 => __('web-terminal-stream::terminal.closed.refused'),
             1001 => __('web-terminal-stream::terminal.closed.shutdown'),
         ]),
         // Key of a script awaiting user confirmation before running.
@@ -315,12 +317,13 @@
 
                     this.ws = null;
                     this.state = 'disconnected';
-                    this.closeNotice = this.closeMessages[event.code] || '';
+                    // A refusal carries the application's own sentence.
+                    this.closeNotice = (event.code === 4005 && event.reason) ? event.reason : (this.closeMessages[event.code] || '');
 
                     // The always-on mode has no overlay to carry the reason: it goes
                     // where the eyes already are, under the last output.
                     if (this.closeNotice !== '' && this.behavior === 'always' && this.terminal) {
-                        this.terminal.write('\r\n\x1b[2m' + this.closeNotice + '\x1b[0m\r\n');
+                        this.terminal.write('\r\n\x1b[2m' + this.closeNotice.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ') + '\x1b[0m\r\n');
                     }
                     $wire.disconnect().catch(() => {});
                 };

@@ -14,11 +14,13 @@ use MWGuerra\WebTerminalStream\Console\Commands\TerminalInstallCommand;
 use MWGuerra\WebTerminalStream\Console\Commands\TerminalLogsCleanupCommand;
 use MWGuerra\WebTerminalStream\Console\Commands\TerminalMakePageCommand;
 use MWGuerra\WebTerminalStream\Console\Commands\TerminalServeCommand;
+use MWGuerra\WebTerminalStream\Contracts\SessionGuard;
 use MWGuerra\WebTerminalStream\Contracts\SshDialer;
 use MWGuerra\WebTerminalStream\Http\Controllers\TerminalWebSocketController;
 use MWGuerra\WebTerminalStream\Livewire\StreamDashboard;
 use MWGuerra\WebTerminalStream\Livewire\StreamTerminal;
 use MWGuerra\WebTerminalStream\Livewire\StreamWorkspace;
+use MWGuerra\WebTerminalStream\Security\OpenSessionGuard;
 use MWGuerra\WebTerminalStream\Services\TerminalLogger;
 use MWGuerra\WebTerminalStream\WebSocket\DirectSshDialer;
 
@@ -31,6 +33,7 @@ class WebTerminalStreamServiceProvider extends ServiceProvider
             'web-terminal-stream');
 
         $this->app->bindIf(SshDialer::class, DirectSshDialer::class);
+        $this->app->bindIf(SessionGuard::class, OpenSessionGuard::class);
 
         $this->app->singleton(TerminalLogger::class, function ($app) {
             return new TerminalLogger(config('web-terminal-stream.logging', []));
