@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-04
+
+### Fixed
+
+- **A plain `exit` was announced as an error.** When the remote shell ends, the SSH read throws; 1.4.0 closed that session with the error code (4003) and the terminal said "the session ended after an error". A read that fails on a transport that is no longer connected now closes with the normal code (1000) and no notice; a read that fails on a live transport is still an error.
+
 ## [1.4.0] - 2026-12-04
 
 Reliability and feel of the terminal itself. Nothing to change in an application: every new behaviour that could surprise is opt-in, the two new timers included.

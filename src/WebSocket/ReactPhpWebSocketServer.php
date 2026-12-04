@@ -631,8 +631,31 @@ class ReactPhpWebSocketServer
         } catch (\Throwable) {
             // One bad session must not crash the shared event loop or poison
             // any of the other active sessions. Close it cleanly and move on.
-            $this->closeSession($id, self::CLOSE_ERROR, 'session error');
+            $this->closeAfterFailure($id, $bridge);
         }
+    }
+
+    /**
+     * A read that throws because the far end hung up is how a remote shell
+     * ends — `exit`, logout, the SSH server closing — not an error to show.
+     */
+    private function closeAfterFailure(int $id, TerminalPtyBridge $bridge): void
+    {
+        $ended = false;
+
+        try {
+            $ended = ! $bridge->isRunning();
+        } catch (\Throwable) {
+            // Cannot tell: report it as the error it may be.
+        }
+
+        if ($ended) {
+            $this->closeSession($id);
+
+            return;
+        }
+
+        $this->closeSession($id, self::CLOSE_ERROR, 'session error');
     }
 
     /**

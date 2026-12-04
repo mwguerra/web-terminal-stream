@@ -253,6 +253,38 @@ describe('keepalive and close reasons', function () {
             ->and($server->activeConnectionCount())->toBe(0);
     });
 
+    it('ends a session whose remote shell hung up as ended, not as an error', function () {
+        $bridge = fn (bool $running) => new class($running) extends TerminalPtyBridge
+        {
+            public function __construct(private bool $running) {}
+
+            public function isRunning(): bool
+            {
+                return $this->running;
+            }
+
+            public function read(): string
+            {
+                throw new RuntimeException('Connection closed by server');
+            }
+
+            public function terminate(): void {}
+        };
+
+        $code = function (bool $running) use ($bridge): int {
+            $connection = recordingConnection();
+            $server = serverWith([], [7 => $bridge($running)], [7 => $connection]);
+            callPrivate($server, 'pumpSession', [7]);
+
+            return unpack('n', substr($connection->ended, 2, 2))[1];
+        };
+
+        // `exit`: the transport is gone when the read throws.
+        expect($code(false))->toBe(ReactPhpWebSocketServer::CLOSE_ENDED)
+            // Still connected and the read threw: that one is an error.
+            ->and($code(true))->toBe(ReactPhpWebSocketServer::CLOSE_ERROR);
+    });
+
     it('treats only a well-formed resize as a control message', function () {
         $bridge = new class extends TerminalPtyBridge
         {
