@@ -164,9 +164,19 @@ return [
     |--------------------------------------------------------------------------
     */
     'window' => [
+        'minimize' => 'Minimizar',
+        'restore' => 'Restaurar',
         'close' => 'Fechar',
         'fullscreen' => 'Entrar em tela cheia',
         'exit_fullscreen' => 'Sair da tela cheia',
+    ],
+
+    'closed' => [
+        'start_failed' => 'Não foi possível abrir o terminal no servidor. Verifique se o servidor está acessível e tente de novo.',
+        'lifetime' => 'Esta sessão atingiu a duração máxima e foi encerrada.',
+        'slow_client' => 'Esta sessão foi encerrada porque o navegador parou de receber a saída.',
+        'error' => 'A sessão foi encerrada depois de um erro.',
+        'shutdown' => 'O servidor de terminal está reiniciando. Reconecte em instantes.',
     ],
 
     'metrics' => [

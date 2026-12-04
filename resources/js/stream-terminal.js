@@ -18,10 +18,18 @@ const registerWorkspaceComponent = () => {
 registerWorkspaceComponent();
 document.addEventListener('alpine:init', registerWorkspaceComponent);
 
-let initialized = false;
+// One load however many terminals start at once: the promise is shared, so a
+// dashboard opening six panes together does not instantiate the WASM six times.
+let initializing = null;
 
-export async function init() {
-    if (initialized) return;
-    await ghosttyInit();
-    initialized = true;
+export function init() {
+    if (initializing === null) {
+        initializing = ghosttyInit().catch((error) => {
+            initializing = null; // a failed load may be tried again
+
+            throw error;
+        });
+    }
+
+    return initializing;
 }

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace MWGuerra\WebTerminalStream\Tests;
 
+use Filament\FilamentServiceProvider;
+use Filament\Support\SupportServiceProvider;
 use Livewire\LivewireServiceProvider;
 use MWGuerra\WebTerminalStream\WebTerminalStreamServiceProvider;
 use Orchestra\Testbench\TestCase as Orchestra;
@@ -19,6 +21,10 @@ abstract class TestCase extends Orchestra
     {
         return [
             LivewireServiceProvider::class,
+            // Filament's own provider: since 5.12 a Resource's base query asks
+            // the `filament` manager for the current tenant.
+            SupportServiceProvider::class,
+            FilamentServiceProvider::class,
             WebTerminalStreamServiceProvider::class,
         ];
     }

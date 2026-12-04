@@ -312,6 +312,8 @@ Read the numbers this way:
 | `WEB_TERMINAL_STREAM_IO_MODE` | `stream.io_mode` | `event` |
 | `WEB_TERMINAL_STREAM_BACKSTOP_SWEEP` | `stream.backstop_sweep_seconds` | `0.25` |
 | `WEB_TERMINAL_STREAM_WORKERS` | `stream.workers` | `1` |
+| `WEB_TERMINAL_STREAM_PING_INTERVAL` | `stream.ping_interval_seconds` (keepalive ping per open terminal; `0` = off) | `30` |
+| `WEB_TERMINAL_STREAM_SLOW_CLIENT_TIMEOUT` | `stream.slow_client_timeout_seconds` (close a session whose browser takes no output for this long; `0` = never) | `120` |
 | `WEB_TERMINAL_STREAM_METRICS_INTERVAL` | `stream.metrics_interval_seconds` | `5` |
 | `WEB_TERMINAL_STREAM_METRICS_STALE_AFTER` | `metrics.stale_after_seconds` | `30` |
 
@@ -471,6 +473,8 @@ WebTerminalStream::make()->connection(
 | `chrome(TerminalChrome\|Closure)` | `Full`, `Minimal` (no window dots), or `None` (no header) | `Full` |
 | `frameless()` | Shorthand for `chrome(TerminalChrome::None)` | — |
 | `squareCorners(bool\|Closure)` | Drop outer border-radius for flush grid tiling | `false` |
+| `minimizable(bool\|Closure)` | The yellow dot collapses the terminal to its title bar (session kept) and restores it | `false` |
+| `scrollback(int\|Closure\|null)` | Lines of history kept for scrolling back | terminal default (10 000) |
 | `theme(array\|Closure)` | ghostty-web theme (`background`, `foreground`, `fontSize`, palette…) | `[]` |
 | `scripts(array\|Closure)` | Script definitions for the header dropdown | `[]` |
 | `log(enabled:, connections:, identifier:, metadata:)` | Per-terminal logging overrides (see Logging) | config defaults |

@@ -20,10 +20,25 @@
     --color-primary-950: var(--primary-950);
 }
 
-/* Stream Terminal */
+/* Stream Terminal.
+   The canvas keeps the size the terminal gives it (whole cells). It used to be
+   stretched to the container, which resampled every glyph — blurry text, and
+   tall or wide letters whenever the container had changed since the last fit.
+   The container paints the same background, so the leftover strip of less
+   than one cell is invisible. */
 .stream-web-terminal canvas {
-    width: 100% !important;
-    height: 100% !important;
+    display: block;
+}
+
+/* Minimised: the title bar alone. The inline height is the pane's layout
+   height, hence the !important. */
+.stream-web-terminal.wts-minimized {
+    height: auto !important;
+    min-height: 0 !important;
+}
+
+.stream-web-terminal.wts-minimized .wts-body {
+    display: none;
 }
 
 .stream-web-terminal textarea {

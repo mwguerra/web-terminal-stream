@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace MWGuerra\WebTerminalStream\WebSocket;
 
-use GuzzleHttp\Psr7\HttpFactory;
 use GuzzleHttp\Psr7\Message;
 use Illuminate\Contracts\Encryption\Encrypter;
 use Illuminate\Support\Facades\Cache;
@@ -75,6 +74,25 @@ class ReactPhpWebSocketServer
     /** @var array<int, list<resource>> connection id => streams registered with the loop */
     private array $watched = [];
 
+    /** @var array<int, string> connection id => bytes of a character the last chunk ended in the middle of */
+    private array $utf8Tails = [];
+
+    /** @var array<int, int> connection id => when its browser stopped keeping up (output is held meanwhile) */
+    private array $paused = [];
+
+    /** Close codes the browser can tell apart (4000–4999 are the application's, RFC 6455 §7.4.2). */
+    public const CLOSE_ENDED = 1000;
+
+    public const CLOSE_START_FAILED = 4000;
+
+    public const CLOSE_LIFETIME = 4001;
+
+    public const CLOSE_SLOW_CLIENT = 4002;
+
+    public const CLOSE_ERROR = 4003;
+
+    public const CLOSE_SHUTDOWN = 1001;
+
     public function __construct(
         PtySessionRegistry $registry,
         Encrypter $encrypter,
@@ -90,7 +108,7 @@ class ReactPhpWebSocketServer
         $this->maxHandshakeBytes = (int) ($config['max_handshake_bytes'] ?? 16384);
         $this->negotiator = new ServerNegotiator(
             new RequestVerifier,
-            new HttpFactory,
+            new HandshakeResponseFactory,
         );
         $this->originValidator = new OriginValidator($config['allowed_origins'] ?? []);
     }
@@ -161,9 +179,16 @@ class ReactPhpWebSocketServer
 
     private function unwatchBridge(int $id): void
     {
+        // Also when the stream is already closed: an SSH library closes its
+        // own socket when the server hangs up, and a closed stream left in the
+        // loop makes stream_select() throw out of run() — one dropped session
+        // then took the whole worker, and every other terminal, with it. The
+        // loop keys its streams by resource id, which a closed resource keeps.
         foreach ($this->watched[$id] ?? [] as $stream) {
-            if (is_resource($stream)) {
+            try {
                 $this->loop?->removeReadStream($stream);
+            } catch (\Throwable) {
+                // A loop that refuses a closed resource has nothing left to forget.
             }
         }
 
@@ -354,7 +379,9 @@ class ReactPhpWebSocketServer
             $connectMs = (microtime(true) - $connectStartedAt) * 1000;
         } catch (\Throwable $e) {
             Log::warning("[web-terminal-stream] failed to start terminal for session {$sessionId}: {$e->getMessage()}");
-            $conn->close();
+            // The upgrade was already answered, so say why in a Close frame:
+            // a bare TCP close reads as a network failure in the browser.
+            $this->endConnection($conn, self::CLOSE_START_FAILED, 'start failed');
 
             return;
         }
@@ -441,16 +468,19 @@ class ReactPhpWebSocketServer
         }
 
         try {
-            $decoded = @json_decode($payload, true);
-            if ($decoded !== null && ($decoded['type'] ?? null) === 'resize') {
-                $bridge->resize((int) $decoded['cols'], (int) $decoded['rows']);
+            // Only a well-formed resize is a control message. Anything else —
+            // including pasted text that happens to be JSON — is terminal input.
+            $decoded = ($payload[0] ?? '') === '{' ? @json_decode($payload, true) : null;
+            if (is_array($decoded) && ($decoded['type'] ?? null) === 'resize'
+                && is_numeric($decoded['cols'] ?? null) && is_numeric($decoded['rows'] ?? null)) {
+                $bridge->resize(max(1, min(1000, (int) $decoded['cols'])), max(1, min(1000, (int) $decoded['rows'])));
 
                 return;
             }
 
             $bridge->write($payload);
         } catch (\Throwable) {
-            $this->closeSession($id);
+            $this->closeSession($id, self::CLOSE_ERROR, 'session error');
         }
     }
 
@@ -499,6 +529,8 @@ class ReactPhpWebSocketServer
             $this->startedAt[$id],
             $this->sessionIds[$id],
             $this->connectionTypes[$id],
+            $this->utf8Tails[$id],
+            $this->paused[$id],
         );
     }
 
@@ -545,6 +577,13 @@ class ReactPhpWebSocketServer
             return;
         }
 
+        // Its browser is behind: nothing more is read until it catches up, so
+        // the output waits on the server it comes from instead of piling up in
+        // this process (resumeSession() picks it up again).
+        if (isset($this->paused[$id])) {
+            return;
+        }
+
         try {
             if (! $bridge->isRunning()) {
                 // The shell exited (e.g. the user typed `exit`) or the SSH
@@ -568,27 +607,233 @@ class ReactPhpWebSocketServer
                     break;
                 }
 
-                if ($conn !== null) {
-                    // Server-to-client frames are not masked per RFC6455.
-                    $frame = new Frame($output, true, Frame::OP_TEXT);
-                    $conn->write($frame->getContents());
+                if ($conn === null) {
+                    continue;
+                }
+
+                // A text frame must be valid UTF-8 or the browser fails the
+                // connection, and a read can end in the middle of a character.
+                [$text, $this->utf8Tails[$id]] = self::textFrameable(($this->utf8Tails[$id] ?? '').$output);
+
+                if ($text === '') {
+                    continue;
+                }
+
+                // Server-to-client frames are not masked per RFC6455.
+                $frame = new Frame($text, true, Frame::OP_TEXT);
+
+                if ($conn->write($frame->getContents()) === false) {
+                    $this->pauseSession($id);
+
+                    break;
                 }
             }
         } catch (\Throwable) {
             // One bad session must not crash the shared event loop or poison
             // any of the other active sessions. Close it cleanly and move on.
-            $this->closeSession($id);
+            $this->closeSession($id, self::CLOSE_ERROR, 'session error');
         }
     }
 
-    private function closeSession(int $id): void
+    /**
+     * What of these bytes can go in a text frame now, and what has to wait
+     * for the next read: [text, tail]. The tail is the start of a character
+     * whose remaining bytes have not arrived (at most 3 bytes); anything else
+     * that is not UTF-8 — a binary file sent to the screen — is replaced, as a
+     * terminal would print it.
+     *
+     * @return array{0: string, 1: string}
+     */
+    public static function textFrameable(string $bytes): array
     {
-        $conn = $this->connections[$id] ?? null;
-        if ($conn !== null) {
-            $conn->close();
+        $length = strlen($bytes);
+        $tail = '';
+
+        // Walk back over at most 3 continuation bytes to the last lead byte.
+        for ($back = 1; $back <= min(4, $length); $back++) {
+            $byte = ord($bytes[$length - $back]);
+
+            if (($byte & 0xC0) === 0x80) {
+                continue; // continuation byte: keep looking for its lead
+            }
+
+            $needs = match (true) {
+                ($byte & 0xE0) === 0xC0 => 2,
+                ($byte & 0xF0) === 0xE0 => 3,
+                ($byte & 0xF8) === 0xF0 => 4,
+                default => 1,
+            };
+
+            if ($needs > $back) {
+                $tail = substr($bytes, $length - $back);
+                $bytes = substr($bytes, 0, $length - $back);
+            }
+
+            break;
         }
 
+        if ($bytes !== '' && ! mb_check_encoding($bytes, 'UTF-8')) {
+            $previous = mb_substitute_character();
+            mb_substitute_character(0xFFFD);
+            $bytes = mb_scrub($bytes, 'UTF-8');
+            mb_substitute_character($previous);
+        }
+
+        return [$bytes, $tail];
+    }
+
+    /**
+     * Stop reading a session whose browser is not taking what it is sent.
+     * The transport leaves the loop too: left registered and unread, it would
+     * wake the loop without pause.
+     */
+    private function pauseSession(int $id): void
+    {
+        if (isset($this->paused[$id])) {
+            return;
+        }
+
+        $this->paused[$id] = time();
+
+        foreach ($this->watched[$id] ?? [] as $stream) {
+            try {
+                $this->loop?->removeReadStream($stream);
+            } catch (\Throwable) {
+                // Already gone.
+            }
+        }
+
+        $conn = $this->connections[$id] ?? null;
+        $conn?->once('drain', function () use ($id): void {
+            $this->resumeSession($id);
+        });
+    }
+
+    private function resumeSession(int $id): void
+    {
+        if (! isset($this->paused[$id])) {
+            return;
+        }
+
+        unset($this->paused[$id]);
+
+        if (! isset($this->bridges[$id])) {
+            return;
+        }
+
+        foreach ($this->watched[$id] ?? [] as $stream) {
+            if (is_resource($stream)) {
+                $this->loop?->addReadStream($stream, function () use ($id): void {
+                    $this->pumpSession($id);
+                });
+            }
+        }
+
+        $this->pumpSession($id);
+    }
+
+    /** Sessions whose output is being held because the browser is behind. */
+    public function pausedSessions(): int
+    {
+        return count($this->paused);
+    }
+
+    /**
+     * Close the sessions whose browser has taken nothing for this long: the
+     * tab is gone or frozen, and the shell behind it is being held for nobody.
+     */
+    public function reapStalled(int $seconds): void
+    {
+        // A shell that ended while its browser was behind: nothing will ever
+        // drain it, so it is closed here whatever the timeout says.
+        foreach (array_keys($this->paused) as $id) {
+            $bridge = $this->bridges[$id] ?? null;
+
+            try {
+                $ended = $bridge === null || ! $bridge->isRunning();
+            } catch (\Throwable) {
+                $ended = true;
+            }
+
+            if ($ended) {
+                $this->closeSession($id);
+            }
+        }
+
+        if ($seconds <= 0) {
+            return;
+        }
+
+        $cutoff = time() - $seconds;
+
+        foreach ($this->paused as $id => $since) {
+            if ($since <= $cutoff) {
+                Log::info("[web-terminal-stream] closing a session whose client stopped reading (conn {$id})");
+                $this->closeSession($id, self::CLOSE_SLOW_CLIENT, 'client not reading');
+            }
+        }
+    }
+
+    /**
+     * A ping to every open terminal. A proxy in front of the server cuts a
+     * connection that carries nothing for its read timeout, and a shell that
+     * is waiting on a long silent command carries nothing; the browser answers
+     * a ping by itself. Also how a vanished client is noticed on a quiet session.
+     */
+    public function pingAll(): void
+    {
+        foreach ($this->connections as $id => $conn) {
+            if (isset($this->paused[$id])) {
+                continue; // nothing more into a buffer that is already full
+            }
+
+            try {
+                $conn->write((new Frame('', true, Frame::OP_PING))->getContents());
+            } catch (\Throwable) {
+                // The close event of a broken connection does the cleanup.
+            }
+        }
+    }
+
+    /** Say why in a Close frame, then close once it is flushed. */
+    private function endConnection(ConnectionInterface $conn, int $code, string $reason): void
+    {
+        // Nothing more is read from it: its session is already forgotten, and
+        // bytes arriving now must not be taken for a new handshake.
+        $conn->removeAllListeners('data');
+
+        // A client that is not reading would never flush the frame either.
+        if ($code === self::CLOSE_SLOW_CLIENT) {
+            $conn->close();
+
+            return;
+        }
+
+        try {
+            $conn->end((new Frame(pack('n', $code).$reason, true, Frame::OP_CLOSE))->getContents());
+        } catch (\Throwable) {
+            $conn->close();
+
+            return;
+        }
+
+        // end() waits for the frame to leave; a peer that vanished never takes it.
+        $this->loop?->addTimer(5, static function () use ($conn): void {
+            $conn->close();
+        });
+    }
+
+    private function closeSession(int $id, int $code = self::CLOSE_ENDED, string $reason = 'session ended'): void
+    {
+        $conn = $this->connections[$id] ?? null;
+
+        // The session is forgotten first: the connection's own close event
+        // then finds nothing left to do.
         $this->handleClose($id);
+
+        if ($conn !== null) {
+            $this->endConnection($conn, $code, $reason);
+        }
     }
 
     /**
@@ -664,7 +909,7 @@ class ReactPhpWebSocketServer
         foreach ($this->startedAt as $id => $startedAt) {
             if ($startedAt < $cutoff) {
                 Log::info("[web-terminal-stream] reaping session over max lifetime (conn {$id})");
-                $this->closeSession($id);
+                $this->closeSession($id, self::CLOSE_LIFETIME, 'session lifetime reached');
             }
         }
     }
@@ -678,7 +923,7 @@ class ReactPhpWebSocketServer
     public function shutdown(): void
     {
         foreach (array_keys($this->bridges) as $id) {
-            $this->closeSession($id);
+            $this->closeSession($id, self::CLOSE_SHUTDOWN, 'server shutting down');
         }
     }
 

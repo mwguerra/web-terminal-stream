@@ -74,6 +74,14 @@ class StreamTerminal extends Component
     #[Locked]
     public bool $closable = false;
 
+    /** The yellow dot collapses the terminal to its title bar (session kept) instead of asking to close. */
+    #[Locked]
+    public bool $minimizable = false;
+
+    /** Lines of scrollback; null = the terminal's own default. */
+    #[Locked]
+    public ?int $scrollback = null;
+
     #[Locked]
     public string $componentId = '';
 
@@ -112,6 +120,8 @@ class StreamTerminal extends Component
         ?bool $logConnections = null,
         ?string $logIdentifier = null,
         array $logMetadata = [],
+        bool $minimizable = false,
+        ?int $scrollback = null,
     ): void {
         // Two entry points meet here. Schema-driven usage arrives with a handle
         // already minted by ResolvesTerminalProperties; standalone Blade/Livewire
@@ -135,6 +145,8 @@ class StreamTerminal extends Component
         $this->fontSize = $fontSize;
         $this->chrome = in_array($chrome, ['full', 'minimal', 'none'], true) ? $chrome : 'full';
         $this->squareCorners = $squareCorners;
+        $this->minimizable = $minimizable;
+        $this->scrollback = $scrollback === null ? null : max(0, min(1_000_000, $scrollback));
         $this->connectionBehavior = (ConnectionBehavior::tryFrom($connectionBehavior) ?? ConnectionBehavior::Always)->value;
         $this->scripts = $scripts;
         $this->loggingEnabled = $loggingEnabled;

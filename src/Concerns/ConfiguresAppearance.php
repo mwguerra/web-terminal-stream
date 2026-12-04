@@ -33,6 +33,10 @@ trait ConfiguresAppearance
 
     protected bool|Closure $squareCorners = false;
 
+    protected bool|Closure $minimizable = false;
+
+    protected int|Closure|null $scrollback = null;
+
     /*
      * Explicit-setting markers. Containers that apply defaults to child
      * terminals (e.g. TerminalGrid auto-applying frameless/squareCorners)
@@ -174,6 +178,43 @@ trait ConfiguresAppearance
         $this->squareCornersExplicitlySet = true;
 
         return $this;
+    }
+
+    /**
+     * Let the yellow window dot MINIMISE the terminal — collapse it to its
+     * title bar while the session stays open and keeps receiving output — in
+     * place of asking the container to close it. Off by default: the dot
+     * keeps doing what it did before this option existed.
+     */
+    public function minimizable(bool|Closure $enabled = true): static
+    {
+        $this->minimizable = $enabled;
+
+        return $this;
+    }
+
+    public function getMinimizable(): bool
+    {
+        return (bool) $this->evaluate($this->minimizable);
+    }
+
+    /**
+     * How many lines of history the terminal keeps for scrolling back. Null
+     * (the default) leaves the terminal's own limit, 10 000 lines. Each open
+     * terminal holds its history in the browser's memory.
+     */
+    public function scrollback(int|Closure|null $lines): static
+    {
+        $this->scrollback = $lines;
+
+        return $this;
+    }
+
+    public function getScrollback(): ?int
+    {
+        $lines = $this->evaluate($this->scrollback);
+
+        return $lines === null ? null : max(0, min(1_000_000, (int) $lines));
     }
 
     public function hasExplicitSquareCorners(): bool

@@ -8,7 +8,7 @@
          round trip and would restore the server-rendered class list, silently
          dropping a class added with classList.toggle(). Alpine re-applies a
          bound class after each morph, so fullscreen survives (re)connects. --}}
-    x-bind:class="{ 'wts-fullscreen': isFullscreen }"
+    x-bind:class="{ 'wts-fullscreen': isFullscreen, 'wts-minimized': isMinimized && ! isFullscreen }"
     data-connection-behavior="{{ $connectionBehavior }}"
     {{-- Byte-injection channel for the workspace (literal prefix passthrough). --}}
     x-on:wts-pane-send="ws && ws.readyState === WebSocket.OPEN && ws.send($event.detail.data)"
@@ -25,6 +25,20 @@
         // still has the final say at click time.
         closable: {{ ($closable ?? false) ? 'true' : 'false' }},
         isFullscreen: false,
+        // Minimised = collapsed to the title bar. The session, its socket and
+        // its scrollback all stay; only the canvas is out of sight.
+        minimizable: {{ ($minimizable ?? false) ? 'true' : 'false' }},
+        isMinimized: false,
+        // Why the server closed the last session, when it said so (a key of
+        // the `closed` translations), shown over the Reconnect button.
+        closeNotice: '',
+        closeMessages: @js([
+            4000 => __('web-terminal-stream::terminal.closed.start_failed'),
+            4001 => __('web-terminal-stream::terminal.closed.lifetime'),
+            4002 => __('web-terminal-stream::terminal.closed.slow_client'),
+            4003 => __('web-terminal-stream::terminal.closed.error'),
+            1001 => __('web-terminal-stream::terminal.closed.shutdown'),
+        ]),
         // Key of a script awaiting user confirmation before running.
         // Empty string = nothing pending. This gate is client-only because
         // Stream already grants raw PTY access — this is UX, not security.
@@ -36,6 +50,16 @@
         resizeDisposable: null,
         // Stable handler references so add/removeEventListener match.
         _teardownHandler: null,
+        _escapeHandler: null,
+        _visibilityObserver: null,
+        _sizeObserver: null,
+        _fitFrame: null,
+        _fitTimer: null,
+        // Bumped by every connect() and disconnect(): a token round trip or a
+        // socket that belongs to an older attempt finds a different number and
+        // stands down.
+        _attempt: 0,
+        _userStarted: false,
 
         async initStream() {
             try {
@@ -54,18 +78,37 @@
                     this.$refs.streamContainer.replaceChildren();
                 }
 
+                // Torn down while the module was loading: nothing to build.
+                if (! this.$refs.streamContainer || ! this.$el.isConnected) {
+                    return;
+                }
+
                 this.terminal = new StreamWeb.Terminal({
                     cursorBlink: true,
                     fontSize: {{ $fontSize ?? 13 }},
                     fontFamily: @js($fontFamily ?? 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace'),
                     theme: {{ json_encode($theme) }},
+                    @if(($scrollback ?? null) !== null) scrollback: {{ (int) $scrollback }}, @endif
                 });
 
                 this.fitAddon = new StreamWeb.FitAddon();
                 this.terminal.loadAddon(this.fitAddon);
                 this.terminal.open(this.$refs.streamContainer);
                 this.fitAddon.fit();
-                this.fitAddon.observeResize();
+
+                // The pane watches its own size. The addon's observer drops a
+                // change that lands just after a fit, and the size of this
+                // element changes in bursts (a Livewire morph restoring the
+                // inline height, a page script fitting it to the viewport,
+                // fullscreen): the terminal then kept the old row count under a
+                // canvas of another height. scheduleFit() always ends on the
+                // final size.
+                if (typeof ResizeObserver !== 'undefined') {
+                    this._sizeObserver = new ResizeObserver(() => this.scheduleFit());
+                    this._sizeObserver.observe(this.$refs.streamContainer);
+                } else {
+                    this.fitAddon.observeResize();
+                }
 
                 // Hide the blinking caret on ghostty-web's hidden textarea
                 const ta = this.$refs.streamContainer.querySelector('textarea');
@@ -76,17 +119,69 @@
                 // ghostty-web does not emit Escape through onData, so we
                 // intercept it on the container (where keys actually fire)
                 // and send the ESC byte directly to the WebSocket PTY
-                this.$el.addEventListener('keydown', (e) => {
-                    if (e.key === 'Escape') {
-                        e.stopPropagation();
-                        e.preventDefault();
-                        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-                            this.ws.send('\x1b');
+                // Added once per component: a second initStream() (after a
+                // teardown) would otherwise send every Escape twice.
+                if (! this._escapeHandler) {
+                    this._escapeHandler = (e) => {
+                        if (e.key === 'Escape') {
+                            e.stopPropagation();
+                            e.preventDefault();
+                            if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+                                this.ws.send('\x1b');
+                            }
                         }
-                    }
-                }, true);
+                    };
+                    this.$el.addEventListener('keydown', this._escapeHandler, true);
+                }
             } catch (e) {
                 console.error('[StreamTerminal] Failed to load stream-web module:', e);
+            }
+        },
+
+        /**
+         * Fit the terminal to its container once the layout has settled, and
+         * check again shortly after: the first measure can precede the last
+         * reflow of a burst. Skipped while there is nothing to measure (the
+         * pane is minimised or hidden) — a fit against a zero-sized box would
+         * shrink the remote shell to one column.
+         */
+        scheduleFit(focus = false) {
+            if (! this.fitAddon) {
+                return;
+            }
+
+            const fit = () => {
+                const box = this.$refs.streamContainer;
+
+                if (! this.fitAddon || ! box || this.isMinimized && ! this.isFullscreen || box.clientWidth < 20 || box.clientHeight < 20) {
+                    return;
+                }
+
+                try {
+                    const next = this.fitAddon.proposeDimensions ? this.fitAddon.proposeDimensions() : null;
+
+                    if (! next || ! this.terminal || next.cols !== this.terminal.cols || next.rows !== this.terminal.rows) {
+                        this.fitAddon.fit();
+                    }
+                } catch (e) { /* a terminal being disposed */ }
+            };
+
+            cancelAnimationFrame(this._fitFrame);
+            clearTimeout(this._fitTimer);
+
+            this._fitFrame = requestAnimationFrame(() => {
+                fit();
+
+                if (focus) {
+                    this.focusTerminal();
+                }
+            });
+            this._fitTimer = setTimeout(fit, 220);
+        },
+
+        focusTerminal() {
+            if (this.terminal && ! (this.isMinimized && ! this.isFullscreen)) {
+                try { this.terminal.focus(); } catch (e) { /* ignore */ }
             }
         },
 
@@ -114,6 +209,8 @@
                 return;
             }
 
+            this._userStarted = true;
+
             if (!this.terminal) {
                 await this.initStream();
             }
@@ -121,63 +218,111 @@
             await this.connect();
         },
 
-        async connect() {
-            this.state = 'connecting';
+        /**
+         * Drop a socket for good: its handlers first, so a close that arrives
+         * later cannot touch the state of whatever replaced it.
+         */
+        releaseSocket(socket, code, reason) {
+            if (! socket) {
+                return;
+            }
+
+            socket.onopen = socket.onmessage = socket.onerror = socket.onclose = null;
 
             try {
-                // Defensive: if a stale WebSocket survived a previous teardown
-                // (old handlers weren't bound correctly, etc.), close it before
-                // opening a new one so we don't get two parallel streams writing
-                // to the same Terminal.
-                if (this.ws) {
-                    try { this.ws.close(); } catch (e) { /* ignore */ }
-                    this.ws = null;
-                }
+                code ? socket.close(code, reason) : socket.close();
+            } catch (e) { /* ignore */ }
+        },
+
+        async connect() {
+            // A connection is already on its way: a second call (an impatient
+            // click, a page script retrying) must not throw it away and start
+            // another login — each one is a real session on the server.
+            if (this.state === 'connecting' && this._attempt > 0) {
+                return;
+            }
+
+            const attempt = ++this._attempt;
+            this.state = 'connecting';
+            this.closeNotice = '';
+
+            try {
+                // Whatever socket is still here belongs to an earlier session.
+                // Its handlers go with it: left attached, its late close event
+                // marked the NEW session disconnected and orphaned its socket.
+                this.releaseSocket(this.ws);
+                this.ws = null;
+
                 if (this.dataDisposable) { this.dataDisposable.dispose(); this.dataDisposable = null; }
                 if (this.resizeDisposable) { this.resizeDisposable.dispose(); this.resizeDisposable = null; }
 
                 const result = await $wire.getWebSocketUrl();
 
-                // The user hit disconnect while the token round trip was in
-                // flight — don't open a socket nobody wants anymore.
-                if (this.state !== 'connecting') {
+                // Disconnected, torn down or superseded while the token round
+                // trip was in flight — don't open a socket nobody wants.
+                if (attempt !== this._attempt || this.state !== 'connecting') {
                     return;
                 }
 
-                if (result.error) {
-                    console.error('[StreamTerminal] Auth error:', result.error);
+                if (! result || result.error) {
+                    console.error('[StreamTerminal] Auth error:', result ? result.error : 'no answer');
                     this.state = 'disconnected';
                     return;
                 }
 
-                this.ws = new WebSocket(result.url);
+                const socket = new WebSocket(result.url);
+                this.ws = socket;
 
-                this.ws.onopen = () => {
+                socket.onopen = () => {
+                    if (this.ws !== socket) {
+                        return;
+                    }
+
                     this.state = 'connected';
-                    $wire.connect();
+                    $wire.connect().then(() => this.scheduleFit()).catch(() => {});
+
                     if (this.terminal) {
-                        this.ws.send(JSON.stringify({
+                        socket.send(JSON.stringify({
                             type: 'resize',
                             cols: this.terminal.cols,
                             rows: this.terminal.rows,
                         }));
                     }
+
+                    // Typing should work the moment the shell is there — when
+                    // the person asked for it or is already in this pane. A
+                    // terminal that connects by itself never takes the focus
+                    // from the field somebody is typing in.
+                    const active = document.activeElement;
+                    this.scheduleFit(this._userStarted || ! active || active === document.body || this.$el.contains(active));
+                    this._userStarted = false;
                 };
 
-                this.ws.onmessage = (event) => {
-                    if (this.terminal) {
+                socket.onmessage = (event) => {
+                    if (this.ws === socket && this.terminal) {
                         this.terminal.write(event.data);
                     }
                 };
 
-                this.ws.onerror = (error) => {
+                socket.onerror = (error) => {
                     console.error('[StreamTerminal] WebSocket error:', error);
                 };
 
-                this.ws.onclose = () => {
-                    this.state = 'disconnected';
-                    $wire.disconnect();
+                socket.onclose = (event) => {
+                    if (this.ws !== socket) {
+                        return;
+                    }
+
                     this.ws = null;
+                    this.state = 'disconnected';
+                    this.closeNotice = this.closeMessages[event.code] || '';
+
+                    // The always-on mode has no overlay to carry the reason: it goes
+                    // where the eyes already are, under the last output.
+                    if (this.closeNotice !== '' && this.behavior === 'always' && this.terminal) {
+                        this.terminal.write('\r\n\x1b[2m' + this.closeNotice + '\x1b[0m\r\n');
+                    }
+                    $wire.disconnect().catch(() => {});
                 };
 
                 if (this.terminal) {
@@ -198,19 +343,25 @@
                 }
             } catch (e) {
                 console.error('[StreamTerminal] Connect error:', e);
-                this.state = 'disconnected';
+
+                if (attempt === this._attempt) {
+                    this.state = 'disconnected';
+                }
             }
         },
 
         disconnect() {
-            if (this.ws) {
-                // Client-initiated clean close (1000): the server terminates
-                // the PTY on the socket close event, per the registry rules.
-                try { this.ws.close(1000, 'client disconnect'); } catch (e) { /* ignore */ }
-                this.ws = null;
-            }
+            // Any connect() still waiting for its token stands down.
+            this._attempt++;
+
+            // Client-initiated clean close (1000): the server terminates the
+            // PTY on the socket close event, per the registry rules.
+            this.releaseSocket(this.ws, 1000, 'client disconnect');
+            this.ws = null;
+
             this.state = 'disconnected';
-            $wire.disconnect();
+            this.closeNotice = '';
+            $wire.disconnect().catch(() => {});
         },
 
         handleToggle() {
@@ -276,13 +427,28 @@
                 this._teardownHandler = null;
             }
 
+            if (this._escapeHandler) {
+                this.$el.removeEventListener('keydown', this._escapeHandler, true);
+                this._escapeHandler = null;
+            }
+
+            if (this._visibilityObserver) { this._visibilityObserver.disconnect(); this._visibilityObserver = null; }
+            if (this._sizeObserver) { this._sizeObserver.disconnect(); this._sizeObserver = null; }
+            cancelAnimationFrame(this._fitFrame);
+            clearTimeout(this._fitTimer);
+
             if (this.dataDisposable) { this.dataDisposable.dispose(); this.dataDisposable = null; }
             if (this.resizeDisposable) { this.resizeDisposable.dispose(); this.resizeDisposable = null; }
 
-            if (this.ws) {
-                try { this.ws.close(); } catch (e) { /* ignore */ }
-                this.ws = null;
-            }
+            // No handler may outlive the component: a close event arriving
+            // after this would call into a Livewire component that is gone.
+            this._attempt++;
+            this.releaseSocket(this.ws);
+            this.ws = null;
+
+            // The page may outlive this (a cancelled unload, a restore from the
+            // back/forward cache): it must be able to start again.
+            this.state = 'disconnected';
 
             if (this.terminal) {
                 try { this.terminal.dispose(); } catch (e) { /* ignore */ }
@@ -318,13 +484,34 @@
         toggleFullscreen() {
             this.isFullscreen = ! this.isFullscreen;
 
-            this.$nextTick(() => {
-                requestAnimationFrame(() => {
-                    if (this.fitAddon) {
-                        this.fitAddon.fit();
-                    }
-                });
-            });
+            // Refit on the new size and hand the keyboard back to the shell:
+            // the click left the focus on the dot.
+            this.$nextTick(() => this.scheduleFit(true));
+        },
+
+        /**
+         * Minimise / restore. Purely a matter of what is on screen: the socket
+         * stays open and output keeps landing in the terminal's buffer, so a
+         * restored terminal shows everything that happened meanwhile. The
+         * container is told (`wts-window-minimize`) in case it keeps a dock.
+         */
+        toggleMinimize() {
+            if (! this.minimizable) {
+                this.requestClose();
+
+                return;
+            }
+
+            if (this.isFullscreen) {
+                this.isFullscreen = false;
+            }
+
+            this.isMinimized = ! this.isMinimized;
+            this.$dispatch('wts-window-minimize', { minimized: this.isMinimized });
+
+            if (! this.isMinimized) {
+                this.$nextTick(() => this.scheduleFit(true));
+            }
         },
 
         init() {
@@ -339,23 +526,36 @@
             window.addEventListener('pagehide', this._teardownHandler);
             document.addEventListener('livewire:navigating', this._teardownHandler);
 
-            const observer = new IntersectionObserver((entries) => {
+            let booting = false;
+
+            const observer = new IntersectionObserver(async (entries) => {
                 if (entries[0].isIntersecting && !this.terminal) {
                     // Manual panes wait for the user's Connect click — no
                     // canvas, no WebSocket, no PTY until then. The observer
                     // stays alive to handle refits after they do connect.
-                    if (this.behavior === 'manual') {
+                    if (this.behavior === 'manual' || booting) {
                         return;
                     }
 
-                    this.initStream();
-                    this.$nextTick(() => this.connect());
-                    observer.disconnect();
+                    booting = true;
+
+                    // The terminal first, then the socket: connecting while the
+                    // module was still loading left a session with no input
+                    // handler and the size never sent — output, but no typing.
+                    await this.initStream();
+
+                    if (this.terminal) {
+                        await this.connect();
+                    }
+
+                    booting = false;
                 } else if (entries[0].isIntersecting && this.fitAddon) {
-                    this.fitAddon.fit();
+                    // Back in view (a tab, a zoomed pane, a restored window).
+                    this.scheduleFit();
                 }
             });
             observer.observe(this.$el);
+            this._visibilityObserver = observer;
         },
     }"
 >
@@ -395,6 +595,20 @@
                 title="{{ __('web-terminal-stream::terminal.window.close') }}"
                 aria-label="{{ __('web-terminal-stream::terminal.window.close') }}"
             ></button>
+            @if($minimizable ?? false)
+            <button
+                type="button"
+                class="wts-window-minimize w-3 h-3 rounded-full bg-[#ffbd2e] hover:opacity-80 cursor-pointer transition-opacity"
+                x-on:click="toggleMinimize()"
+                x-bind:title="isMinimized
+                    ? @js(__('web-terminal-stream::terminal.window.restore'))
+                    : @js(__('web-terminal-stream::terminal.window.minimize'))"
+                x-bind:aria-label="isMinimized
+                    ? @js(__('web-terminal-stream::terminal.window.restore'))
+                    : @js(__('web-terminal-stream::terminal.window.minimize'))"
+                x-bind:aria-pressed="isMinimized"
+            ></button>
+            @else
             <button
                 type="button"
                 class="wts-window-close w-3 h-3 rounded-full bg-[#ffbd2e] transition-opacity"
@@ -404,6 +618,7 @@
                 title="{{ __('web-terminal-stream::terminal.window.close') }}"
                 aria-label="{{ __('web-terminal-stream::terminal.window.close') }}"
             ></button>
+            @endif
             <button
                 type="button"
                 class="w-3 h-3 rounded-full bg-[#27c93f] hover:opacity-80 cursor-pointer transition-opacity"
@@ -419,7 +634,10 @@
         </div>
         @endif
         @if($chrome !== 'none')
-        <div class="flex-1 min-w-0 ml-3 text-xs font-medium text-slate-500 dark:text-white/50 tracking-wide truncate">{{ $title }}</div>
+        <div
+            class="flex-1 min-w-0 ml-3 text-xs font-medium text-slate-500 dark:text-white/50 tracking-wide truncate"
+            @if($minimizable ?? false) x-on:dblclick="toggleMinimize()" @endif
+        >{{ $title }}</div>
         @endif
 
         {{-- Header Actions --}}
@@ -623,7 +841,7 @@
     </div>
 
     {{-- Stream Terminal Body --}}
-    <div class="relative flex-1 overflow-hidden">
+    <div class="wts-body relative flex-1 overflow-hidden">
         <div
             x-ref="streamContainer"
             wire:ignore
@@ -645,6 +863,13 @@
             class="absolute inset-0 z-10 flex items-center justify-center"
             style="background: {{ $theme['background'] ?? '#1a1a2e' }}; color: {{ $theme['foreground'] ?? '#e2e8f0' }};"
         >
+            <p
+                x-show="closeNotice !== '' && state === 'disconnected'"
+                x-cloak
+                x-text="closeNotice"
+                data-close-notice
+                class="absolute inset-x-0 top-6 px-6 text-center text-xs opacity-80"
+            ></p>
             <button
                 type="button"
                 x-show="state !== 'connecting'"

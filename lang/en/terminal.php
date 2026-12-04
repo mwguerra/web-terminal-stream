@@ -164,9 +164,19 @@ return [
     |--------------------------------------------------------------------------
     */
     'window' => [
+        'minimize' => 'Minimize',
+        'restore' => 'Restore',
         'close' => 'Close',
         'fullscreen' => 'Enter fullscreen',
         'exit_fullscreen' => 'Exit fullscreen',
+    ],
+
+    'closed' => [
+        'start_failed' => 'The terminal could not be opened on the server. Check that the server is reachable and try again.',
+        'lifetime' => 'This session reached its maximum duration and was closed.',
+        'slow_client' => 'This session was closed because the browser stopped receiving its output.',
+        'error' => 'The session was closed after an error.',
+        'shutdown' => 'The terminal server is restarting. Reconnect in a moment.',
     ],
 
     'metrics' => [

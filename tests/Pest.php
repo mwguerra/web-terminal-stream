@@ -20,6 +20,8 @@ use React\Stream\WritableStreamInterface;
 |
 */
 
+require_once __DIR__.'/Support/WebSocketServerHelpers.php';
+
 uses(TestCase::class)->in('Feature', 'Unit', 'Integration/Ssh', 'Integration/LocalPty');
 
 // The full-stack WebSocket tests spawn the server as a second process and

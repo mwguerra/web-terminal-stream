@@ -128,10 +128,23 @@ class ReactPhpProvider implements WebSocketProviderInterface
 
         // Periodic cleanup (every 60s): reap orphaned OS processes AND close
         // the matching WebSockets for any session that outlived its lifetime.
-        $loop->addPeriodicTimer(60, function () use ($reapRegistry, $server, $maxLifetime) {
+        $stalledAfter = (int) ($config['slow_client_timeout_seconds'] ?? 0);
+
+        $loop->addPeriodicTimer(60, function () use ($reapRegistry, $server, $maxLifetime, $stalledAfter) {
             $reapRegistry();
             $server->reapExpired($maxLifetime);
+            $server->reapStalled($stalledAfter);
         });
+
+        // Keepalive: a ping per open terminal, so a proxy's read timeout does
+        // not cut a shell that is only waiting on a silent command. 0 = off.
+        $pingEvery = (float) ($config['ping_interval_seconds'] ?? 0);
+
+        if ($pingEvery > 0) {
+            $loop->addPeriodicTimer($pingEvery, function () use ($server): void {
+                $server->pingAll();
+            });
+        }
 
         // Graceful shutdown: tear down every PTY / SSH channel on Ctrl-C or a
         // supervisor's SIGTERM instead of orphaning them for the next reap.
@@ -140,7 +153,10 @@ class ReactPhpProvider implements WebSocketProviderInterface
             // Withdraw this worker's snapshot so a planned shutdown does not
             // look like a crashed worker to whoever is reading the fleet.
             $metrics->retire();
-            $loop->stop();
+            // A beat for the Close frames to leave: stopping in this same turn
+            // would drop them, and the browser would see a network failure
+            // where it can say "the server is restarting".
+            $loop->addTimer(0.3, static fn () => $loop->stop());
         };
 
         // ReactPHP's addSignal needs ext-pcntl (or ev/event); guard so the

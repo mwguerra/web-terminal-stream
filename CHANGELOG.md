@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-04
+
+Reliability and feel of the terminal itself. Nothing to change in an application: every new behaviour that could surprise is opt-in, the two new timers included.
+
+### Fixed
+
+- **No terminal connected on an installation that resolved `guzzlehttp/psr7` 3.** `ratchet/rfc6455` sets the `Sec-WebSocket-Version` response header to an integer; psr7 2 cast it, psr7 3 throws (`Header value must be a string…`), so every WebSocket handshake failed — which is what a fresh `composer require` gets today. The handshake now runs on `WebSocket\HandshakeResponseFactory`, whose responses cast scalar header values under either version. No constraint on psr7 is added.
+- **One dropped SSH session could take the whole worker down.** When the SSH server hung up — a plain `exit` is enough — the SSH library closed its own socket and the server then skipped removing it from the event loop (`is_resource()` is false for a closed stream); the next `stream_select()` threw out of `run()` and every other terminal of that worker died with it. A session's transports now always leave the loop.
+- **Output that was not valid UTF-8 at a read boundary closed the session.** Output travels in WebSocket text frames, which must be UTF-8 or the browser fails the connection. A read that ended in the middle of a multi-byte character (any accented text under load, `tail -c`, `cat` of a binary file) did exactly that. The bytes of a cut character now wait for the next read, and bytes that are no character at all are replaced with U+FFFD, as a terminal prints them.
+- **A chunk of output that was exactly `0` was dropped** (`read() ?: ''`): the echo of a typed zero did not reach the screen.
+- **A late close of an old socket marked the new session disconnected.** Reconnecting quickly (or a script calling `connect()` twice) left the new socket orphaned and the terminal showing "disconnected" over a live shell. Each socket's handlers are now tied to that socket, a second `connect()` while one is on its way is ignored, and `disconnect()`/teardown cancel a connect still waiting for its token.
+- **"Auto" and "Always" could open the socket before the terminal existed**, leaving a session with output but no keyboard and a size never sent. The terminal is built first.
+- **The terminal kept its old row count under a pane of another height.** The fit addon's own observer drops a resize that lands right after a fit; the pane now watches its own size and always ends on the final one. The canvas is no longer stretched to the container by CSS (blurry, distorted glyphs whenever the two disagreed).
+- Fullscreen and connect hand the keyboard back to the terminal. The Escape handler and the visibility observer are removed on teardown (a re-initialised terminal sent Escape twice).
+- Pasted text that happens to be JSON is terminal input; only a well-formed `{"type":"resize","cols":n,"rows":n}` is a control message, and its numbers are clamped.
+- Several terminals starting together load the WebAssembly module once.
+
+### Added
+
+- **Backpressure.** When a browser stops taking output (a frozen or throttled tab under `yes`, a huge `cat`), the server stops reading that session instead of buffering it in memory, and resumes when the browser catches up. A client that takes nothing for `stream.slow_client_timeout_seconds` (`0`, the default, = never; 120 is a good value) is closed.
+- **Keepalive.** The server pings every open terminal each `stream.ping_interval_seconds` when set (default `0` = off, as before; 30 is a good value behind nginx), so a reverse proxy's read timeout no longer cuts a shell that is waiting on a long, silent command.
+- **Close reasons.** The server ends a session with a Close frame carrying a code (`ReactPhpWebSocketServer::CLOSE_*`: 4000 start failed, 4001 lifetime reached, 4002 client not reading, 4003 error, 1001 shutting down) and the terminal says why (`terminal.closed.*` translations) instead of just "disconnected".
+- **`minimizable()`** (schema component; `minimizable` on the Livewire component). The yellow dot collapses the terminal to its title bar — the session stays open and keeps receiving output — and restores it; double-click on the title does the same. The pane dispatches `wts-window-minimize` (`{ minimized }`). Off by default: without it the yellow dot keeps asking the container to close the window, as before.
+- **`scrollback(int)`**: lines of history a terminal keeps (default: the terminal's own 10 000).
+
+### Upgrade notes
+
+- Restart `terminal-stream:serve` and republish the assets (`php artisan filament:assets`).
+- Recommended once you have looked at them: `WEB_TERMINAL_STREAM_PING_INTERVAL=30` (an idle terminal is then no longer cut by the proxy's read timeout; `max_session_lifetime` still bounds every session) and `WEB_TERMINAL_STREAM_SLOW_CLIENT_TIMEOUT=120`.
+- CSS that relied on `.stream-web-terminal canvas` being stretched to 100% no longer finds that rule; the container paints the terminal background around the canvas.
+
 ## [1.3.0] - 2026-12-04
 
 ### Added

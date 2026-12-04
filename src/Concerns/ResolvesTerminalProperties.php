@@ -38,6 +38,8 @@ trait ResolvesTerminalProperties
             'fontSize' => $this->getFontSize(),
             'chrome' => $this->getChrome()->value,
             'squareCorners' => $this->getSquareCorners(),
+            'minimizable' => $this->getMinimizable(),
+            'scrollback' => $this->getScrollback(),
             'scripts' => $this->getScripts(),
             'connectionBehavior' => $this->getConnectionBehavior()->value,
             'loggingEnabled' => $this->getLoggingEnabled(),

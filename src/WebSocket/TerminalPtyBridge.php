@@ -245,7 +245,11 @@ class TerminalPtyBridge
             // With a 1ms budget, a timeout means "nothing to read right now",
             // so it is an empty string, not an error.
             try {
-                return $this->sshShell->read('') ?: '';
+                // Not `?: ''`: a chunk that is exactly "0" is falsy, and the
+                // echo of a typed zero arrives as exactly that.
+                $output = $this->sshShell->read('');
+
+                return is_string($output) ? $output : '';
             } catch (TimeoutException) {
                 return '';
             }

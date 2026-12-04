@@ -154,6 +154,20 @@ return [
         // `metrics.stale_after_seconds` counts as a dead worker.
         'metrics_interval_seconds' => env('WEB_TERMINAL_STREAM_METRICS_INTERVAL', 5),
 
+        // Keepalive. The server pings every open terminal this often, so a
+        // reverse proxy's read timeout (nginx: proxy_read_timeout) does not cut
+        // a shell that is waiting on a long, silent command. Browsers answer a
+        // ping by themselves. 0 (the default) = no pings, as before 1.4; 30 is a
+        // good value behind nginx.
+        'ping_interval_seconds' => env('WEB_TERMINAL_STREAM_PING_INTERVAL', 0),
+
+        // Backpressure. When a browser stops taking output (a frozen or
+        // throttled tab under `yes`, a huge `cat`), the server stops reading
+        // that session instead of buffering it in memory; a client that takes
+        // nothing for this long is closed. 0 (the default) = never close it for
+        // that; 120 is a good value.
+        'slow_client_timeout_seconds' => env('WEB_TERMINAL_STREAM_SLOW_CLIENT_TIMEOUT', 0),
+
         'max_session_lifetime' => 3600,
         'signed_url_ttl' => 300,
 
