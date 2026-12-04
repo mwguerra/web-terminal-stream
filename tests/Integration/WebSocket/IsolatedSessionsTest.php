@@ -224,6 +224,11 @@ it('gives every session a process of its own, and the death of one is nobody els
     $a = isolatedClient(1);
     $b = isolatedClient(2);
 
+    // Short of memory the kernel takes a session, never the supervisor.
+    $scores = fn () => array_map(fn (int $pid): int => (int) @file_get_contents("/proc/{$pid}/oom_score_adj"), sessionProcessesOf($supervisor));
+    expect($scores())->each->toBe(500)
+        ->and((int) file_get_contents("/proc/{$supervisor}/oom_score_adj"))->toBeLessThan(500);
+
     expect(isolatedEcho($a, 'first'))->toContain('first-42')
         ->and(isolatedEcho($b, 'second'))->toContain('second-42');
 

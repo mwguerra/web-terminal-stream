@@ -9,6 +9,7 @@ use Illuminate\Contracts\Encryption\Encrypter;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use MWGuerra\WebTerminalStream\Contracts\SessionGuard;
+use MWGuerra\WebTerminalStream\Contracts\SessionRecorder;
 use MWGuerra\WebTerminalStream\Data\ConnectionConfig;
 use MWGuerra\WebTerminalStream\Data\SessionDescriptor;
 use MWGuerra\WebTerminalStream\Events\TerminalSessionStartedEvent;
@@ -103,6 +104,11 @@ class ReactPhpWebSocketServer
 
     private ?SessionGuard $guard = null;
 
+    private ?SessionRecorder $recorder = null;
+
+    /** @var array<int, bool> sessions the recorder took: true while output still goes to it */
+    private array $recorded = [];
+
     /** @var array<int, SessionDescriptor> */
     private array $descriptors = [];
 
@@ -149,6 +155,63 @@ class ReactPhpWebSocketServer
     public function useGuard(SessionGuard $guard): void
     {
         $this->guard = $guard;
+    }
+
+    /**
+     * Keeps what the terminals show (see SessionRecorder). Without one,
+     * nothing is kept.
+     */
+    public function useRecorder(SessionRecorder $recorder): void
+    {
+        $this->recorder = $recorder;
+    }
+
+    private function startRecording(int $id, SessionDescriptor $session): void
+    {
+        if ($this->recorder === null) {
+            return;
+        }
+
+        try {
+            if ($this->recorder->records($session)) {
+                $this->recorded[$id] = true;
+            }
+        } catch (\Throwable $e) {
+            Log::warning("[web-terminal-stream] session {$session->sessionId} is not being recorded: {$e->getMessage()}");
+        }
+    }
+
+    private function record(int $id, string $text): void
+    {
+        if (($this->recorded[$id] ?? false) !== true || $this->recorder === null || ! isset($this->descriptors[$id])) {
+            return;
+        }
+
+        try {
+            $this->recorder->output($this->descriptors[$id], $text);
+        } catch (\Throwable $e) {
+            // The session goes on; its recording stops here (the recorder is
+            // still told when the session ends, to let go of what it holds).
+            $this->recorded[$id] = false;
+            Log::warning("[web-terminal-stream] the recording of session {$this->descriptors[$id]->sessionId} stopped: {$e->getMessage()}");
+        }
+    }
+
+    private function stopRecording(int $id): void
+    {
+        if (! isset($this->recorded[$id])) {
+            return;
+        }
+
+        unset($this->recorded[$id]);
+
+        try {
+            if ($this->recorder !== null && isset($this->descriptors[$id])) {
+                $this->recorder->ended($this->descriptors[$id]);
+            }
+        } catch (\Throwable $e) {
+            Log::warning("[web-terminal-stream] a recording could not be closed: {$e->getMessage()}");
+        }
     }
 
     public function isEventDriven(): bool
@@ -453,6 +516,8 @@ class ReactPhpWebSocketServer
         $this->descriptors[$id] = $descriptor;
         $this->connectionTypes[$id] = is_string($configData['type'] ?? null) ? $configData['type'] : 'local';
 
+        $this->startRecording($id, $descriptor);
+
         // From here the loop owns the wakeups for this session.
         $this->watchBridge($id);
 
@@ -547,6 +612,7 @@ class ReactPhpWebSocketServer
         // while that stream is still a live resource, or it keeps a handle to
         // a closed descriptor and wakes up forever on it.
         $this->unwatchBridge($id);
+        $this->stopRecording($id);
 
         if (isset($this->bridges[$id])) {
             $this->metrics?->sessionClosed($this->connectionTypes[$id] ?? 'local');
@@ -677,6 +743,8 @@ class ReactPhpWebSocketServer
                 if ($text === '') {
                     continue;
                 }
+
+                $this->record($id, $text);
 
                 // Server-to-client frames are not masked per RFC6455.
                 $frame = new Frame($text, true, Frame::OP_TEXT);

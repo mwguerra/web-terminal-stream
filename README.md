@@ -259,6 +259,31 @@ Because workers share nothing, **`max_connections` and `max_sessions_per_user` a
 
 **When to add workers.** Watch `sweep_ms` and `connect_ms` in the health widget below, not just the session count. The hard cap refuses at 100%, but the experience degrades well before it, so the useful trigger is sustained saturation above ~60%, or a `connect_ms` p95 that users would notice as a freeze.
 
+### Session recording — keeping what a terminal showed
+
+Nothing is recorded by default. An application that must be able to look at a session afterwards (an audit of privileged shells, for instance) binds its own recorder:
+
+```php
+use MWGuerra\WebTerminalStream\Contracts\SessionRecorder;
+
+$this->app->bind(SessionRecorder::class, MyRecorder::class);
+```
+
+```php
+interface SessionRecorder
+{
+    public function records(SessionDescriptor $session): bool;   // asked once, when the session opens
+    public function output(SessionDescriptor $session, string $text): void;
+    public function ended(SessionDescriptor $session): void;
+}
+```
+
+- **Output only.** A recorder receives what the server handed to the browser's connection — valid UTF-8, in order, each piece once. What the person typed is never handed over, so a password typed at a prompt that does not echo is not in a recording. Output can still hold secrets (a `cat .env`): store a recording as you would store them, and tell the people whose sessions are recorded.
+- **It runs inside the terminal server**, between two reads of a session: append to a buffer and write in batches.
+- **A recorder that throws never costs anybody their session**: the recording of that session stops, a warning is logged, the terminal goes on. If your rule is "no recording, no session", refuse in your [session guard](#session-guard--limits-of-your-own-and-ending-a-session-that-lost-its-right).
+- `ended()` is called once for every recorded session, also after `output()` threw — but it is best effort: a process that is killed or crashes cannot call it. Make what `output()` receives durable on your own schedule.
+- It works the same in both `isolation` modes; with one process per session, each process holds its own session's recording — bind the recorder with `bind()`, not as a singleton resolved at boot.
+
 ### One process per session (`isolation`)
 
 By default every session of a worker lives in that worker's process: one event loop, one address space. That is cheap and it is what most installations want. It also means the sessions share a fate — a bug that kills the process ends all of them, a session that makes the loop spin slows all of them, and the process holds every session's credentials at once.
@@ -292,7 +317,7 @@ What it costs and needs:
 - **Plain TCP**: end TLS in your reverse proxy. With `ssl_cert`/`ssl_key` set the command refuses to start in this mode.
 - `workers` = 1: every session already has its own process.
 - `max_connections` between 1 and 800 (one process and two descriptors per session; `0` = "no limit" is not offered here).
-- Size the service for it: memory (`sessions × ~10 MB`) and tasks (`TasksMax` under systemd counts every session process and every local shell).
+- Size the service for it: memory (`sessions ×` what one session process weighs in YOUR application — about 10 MB on a bare Laravel, three times that on a large one; measure `Pss` of a child) and tasks (`TasksMax` under systemd counts every session process and every local shell). Under a memory limit, set `OOMPolicy=continue` on the unit: systemd's default stops the whole service when the kernel kills one of its processes. Each session process raises its own `oom_score_adj`, so the kernel takes a session before the supervisor.
 - **The supervisor must not hold connections.** It closes the database and Redis connections the application's boot opened before it forks, and opens none afterwards; each session process opens its own on first use and closes its database connection again every 10 seconds, so idle shells hold none. If your application opens something else at boot (a socket of your own), do not share it across the fork.
 - If you **published the config file** before 1.6, add the `isolation` key to it or pass `--isolation=process`; an environment variable alone is read only through the package's own config file.
 

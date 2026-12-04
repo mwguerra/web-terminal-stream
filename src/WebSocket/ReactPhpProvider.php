@@ -6,6 +6,7 @@ namespace MWGuerra\WebTerminalStream\WebSocket;
 
 use Illuminate\Contracts\Foundation\Application;
 use MWGuerra\WebTerminalStream\Contracts\SessionGuard;
+use MWGuerra\WebTerminalStream\Contracts\SessionRecorder;
 use MWGuerra\WebTerminalStream\Metrics\ServerMetrics;
 use MWGuerra\WebTerminalStream\Services\TerminalLogger;
 use React\EventLoop\Loop;
@@ -183,6 +184,10 @@ class ReactPhpProvider implements WebSocketProviderInterface
      */
     public function attachGuard(ReactPhpWebSocketServer $server, LoopInterface $loop, array $config): void
     {
+        if ($this->app->bound(SessionRecorder::class)) {
+            $server->useRecorder($this->app->make(SessionRecorder::class));
+        }
+
         if (! $this->app->bound(SessionGuard::class)) {
             return;
         }

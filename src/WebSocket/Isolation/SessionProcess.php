@@ -6,6 +6,7 @@ namespace MWGuerra\WebTerminalStream\WebSocket\Isolation;
 
 use Illuminate\Contracts\Foundation\Application;
 use MWGuerra\WebTerminalStream\Contracts\SessionGuard;
+use MWGuerra\WebTerminalStream\Contracts\SessionRecorder;
 use MWGuerra\WebTerminalStream\Security\OpenSessionGuard;
 use MWGuerra\WebTerminalStream\Services\TerminalLogger;
 use MWGuerra\WebTerminalStream\WebSocket\PtySessionRegistry;
@@ -42,6 +43,13 @@ final class SessionProcess
     {
         $config = (array) $this->app['config']->get('web-terminal-stream.stream', []);
 
+        // Short of memory, the kernel should take a session and never the
+        // supervisor every session depends on (a process may always raise
+        // its own score).
+        if (is_writable('/proc/self/oom_score_adj')) {
+            @file_put_contents('/proc/self/oom_score_adj', '500');
+        }
+
         // A loop of its own: nothing of the supervisor's is watched here.
         $loop = new StreamSelectLoop;
         Loop::set($loop);
@@ -61,6 +69,10 @@ final class SessionProcess
         $server->attachLoop($loop, $ioMode);
         $server->attachMetrics(new RelayedMetrics($guard));
         $server->useGuard($guard);
+
+        if ($this->app->bound(SessionRecorder::class)) {
+            $server->useRecorder($this->app->make(SessionRecorder::class));
+        }
 
         $loop->addPeriodicTimer($ioMode === 'event' ? (float) ($config['backstop_sweep_seconds'] ?? 0.25) : 0.01, static function () use ($server): void {
             $server->tick();

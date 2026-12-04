@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-04
+
+Nothing changes unless you bind a recorder.
+
+### Added
+
+- In `isolation=process`, each session process raises its own `oom_score_adj`: short of memory, the kernel ends a session and not the supervisor.
+- **`Contracts\SessionRecorder`** — an application can keep what a terminal showed: `records()` is asked once per session, `output()` receives what was handed to the browser (never what was typed), `ended()` closes it. No default binding; a recorder that throws stops that recording and never the session. See "Session recording" in the README.
+
 ## [1.6.0] - 2026-12-04
 
 Nothing changes unless you ask for it: `stream.isolation` ships as `shared`, the server every earlier version ran.
