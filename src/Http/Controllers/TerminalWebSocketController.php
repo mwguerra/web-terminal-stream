@@ -55,8 +55,9 @@ class TerminalWebSocketController extends Controller
                 abort(422, 'connectionConfig must be an object.');
             }
 
-            // How to reach the host is the application's to say, never the client's.
-            unset($config['route']);
+            // How to reach the host, which account to become and what to run
+            // first are the application's to say, never the client's.
+            unset($config['route'], $config['run_as'], $config['startup_command']);
         }
 
         // The connection target must be permitted by the server-side policy —

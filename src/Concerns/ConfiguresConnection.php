@@ -19,6 +19,10 @@ trait ConfiguresConnection
 
     protected string|Closure|null $workingDirectory = null;
 
+    protected string|Closure|null $runAs = null;
+
+    protected string|Closure|null $startupCommand = null;
+
     /**
      * Set the full connection configuration as a DTO, array, or
      * Closure (evaluated at render time).
@@ -120,6 +124,41 @@ trait ConfiguresConnection
     }
 
     /**
+     * SSH: once logged in, become this account (`runuser`, so the login
+     * must be root). `exit` ends the session instead of going back to the
+     * login account. The working directory is entered first; when the new
+     * account cannot enter it, the shell starts in that account's home.
+     */
+    public function runAs(string|Closure|null $user): static
+    {
+        $this->runAs = $user;
+
+        return $this;
+    }
+
+    public function getRunAs(): ?string
+    {
+        return $this->evaluate($this->runAs);
+    }
+
+    /**
+     * SSH: a command run as soon as the shell opens, after the working
+     * directory and runAs (e.g. `source .venv/bin/activate`). Typed into the
+     * shell, so it is echoed on screen: never put a secret in it.
+     */
+    public function startupCommand(string|Closure|null $command): static
+    {
+        $this->startupCommand = $command;
+
+        return $this;
+    }
+
+    public function getStartupCommand(): ?string
+    {
+        return $this->evaluate($this->startupCommand);
+    }
+
+    /**
      * Resolve the connection configuration to its wire-format array.
      *
      * @return array<string, mixed>
@@ -138,6 +177,12 @@ trait ConfiguresConnection
 
         if ($workingDirectory !== null && ($config['working_directory'] ?? null) === null) {
             $config['working_directory'] = $workingDirectory;
+        }
+
+        foreach (['run_as' => $this->getRunAs(), 'startup_command' => $this->getStartupCommand()] as $key => $value) {
+            if ($value !== null && $value !== '' && ($config[$key] ?? null) === null) {
+                $config[$key] = $value;
+            }
         }
 
         return $config;

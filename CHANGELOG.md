@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-18
+
+### Added
+
+- **`runAs()`**, **`startupCommand()`** (and the config keys `run_as`, `startup_command`): an SSH terminal can log in as root and hand the person a shell of another account, in a given directory, with a first command already run. It is one line typed before anything the browser sends (`ConnectionConfig::sshStartupLine()`); the account is entered with `exec runuser`, so `exit` ends the session instead of going back to root. Both are the application's to say: a client-supplied connection config loses them, as it already lost `route`.
+
+### Changed
+
+- `workingDirectory()` now applies to SSH sessions too (it only changed the directory of a local shell).
+- Dev dependencies: Pest 5 and phrity/websocket 4 (tests catch `WebSocket\Exception\ExceptionInterface`; the class they caught before no longer exists, which hung the full-stack suite). phpseclib stays on 3.x.
+
+### Fixed
+
+- `TerminalPtyBridge::__destruct()` no longer throws when the transport is already gone: the exception escaped the event loop's own eviction of the bridge.
+
 ## [1.7.0] - 2026-12-04
 
 Nothing changes unless you bind a recorder.

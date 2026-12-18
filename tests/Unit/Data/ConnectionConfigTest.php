@@ -242,4 +242,45 @@ describe('ConnectionConfig', function () {
             );
         })->throws(InvalidArgumentException::class, 'Port must be between 1 and 65535');
     });
+
+    describe('SSH startup line', function () {
+        $ssh = fn (array $extra = []): ConnectionConfig => ConnectionConfig::fromArray(['type' => 'ssh', 'host' => 'h', 'username' => 'root', 'password' => 'p'] + $extra);
+
+        it('is null when there is nothing to do, and for a local shell', function () use ($ssh) {
+            expect($ssh()->sshStartupLine())->toBeNull()
+                ->and(ConnectionConfig::local(workingDirectory: '/tmp')->sshStartupLine())->toBeNull();
+        });
+
+        it('enters the working directory and runs the startup command, out of the history', function () use ($ssh) {
+            expect($ssh(['working_directory' => "/srv/it's here", 'startup_command' => 'ls -la'])->sshStartupLine())
+                ->toBe(" cd -- '/srv/it'\\''s here'; ls -la");
+        });
+
+        it('switches account with exec, so leaving it ends the session', function () use ($ssh) {
+            $line = $ssh(['working_directory' => '/home/app/current', 'run_as' => 'app'])->sshStartupLine();
+
+            expect($line)->toStartWith(" exec runuser -u 'app' -- env HOME=")
+                ->toContain("bash -c 'cd -- '\\''/home/app/current'\\'' 2>/dev/null || cd; clear; exec bash -l'");
+
+            // The line is one valid shell command.
+            exec('bash -n -c '.escapeshellarg($line).' 2>&1', $out, $code);
+            expect($code)->toBe(0);
+        });
+
+        it('keeps the startup command on one line', function () use ($ssh) {
+            expect($ssh(['startup_command' => "ls\nrm -rf /"])->sshStartupLine())->toBe(' ls rm -rf /');
+        });
+
+        it('refuses a runAs that is not a plain account name', function () use ($ssh) {
+            $ssh(['run_as' => 'app; id']);
+        })->throws(InvalidArgumentException::class, 'runAs must be a plain account name.');
+
+        it('carries runAs and the startup command in the transport array only when set', function () use ($ssh) {
+            $with = $ssh(['run_as' => 'app', 'startup_command' => 'ls']);
+
+            expect($with->toTransportArray())->toMatchArray(['run_as' => 'app', 'startup_command' => 'ls'])
+                ->and(ConnectionConfig::fromArray($with->toTransportArray())->runAs)->toBe('app')
+                ->and($ssh(['run_as' => '', 'startup_command' => ' '])->toTransportArray())->not->toHaveKeys(['run_as', 'startup_command']);
+        });
+    });
 });

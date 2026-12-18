@@ -6,7 +6,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 use MWGuerra\WebTerminalStream\Tests\IntegrationTestCase;
 use WebSocket\Client as WsClient;
-use WebSocket\Exception\Exception as WsException;
+use WebSocket\Exception\ExceptionInterface as WsException;
 use WebSocket\Message\Text as WsText;
 
 const WTS_FULLSTACK_HOST = '127.0.0.1';

@@ -514,6 +514,14 @@ WebTerminalStream::make()->ssh([
     'environment' => ['APP_ENV' => 'production'],
 ])
 
+// Log in as root, then work as the application's account in its directory.
+// An `exit` ends the session; it never falls back to the root shell.
+WebTerminalStream::make()
+    ->ssh(host: 'app.example.com', username: 'root', privateKey: $pem)
+    ->workingDirectory('/home/app/current')
+    ->runAs('app')
+    ->startupCommand('php artisan about --only=environment')
+
 // SSH with a Closure — resolved at render time, credentials never sit in the schema
 WebTerminalStream::make()->ssh(fn () => [
     'host' => config('servers.prod.host'),
@@ -539,7 +547,9 @@ WebTerminalStream::make()->connection(
 | `local()` | Local shell connection | this is the default |
 | `ssh(...)` | SSH connection — named params, array, or Closure | — |
 | `connection(array\|Closure\|ConnectionConfig)` | Set the raw connection config | `['type' => 'local']` |
-| `workingDirectory(string\|Closure\|null)` | Initial working directory for the shell | `null` |
+| `workingDirectory(string\|Closure\|null)` | Initial working directory for the shell (local and, since 1.8, SSH) | `null` |
+| `runAs(string\|Closure\|null)` | SSH: after logging in (as root), become this account — `exit` ends the session, never back to root | `null` |
+| `startupCommand(string\|Closure\|null)` | SSH: a command run as soon as the shell opens, after `workingDirectory` and `runAs`. Echoed on screen: no secrets | `null` |
 | `height(string\|Closure)` | Terminal height (CSS value) | `'400px'` |
 | `title(string\|Closure)` | Header title | `'Terminal'` |
 | `chrome(TerminalChrome\|Closure)` | `Full`, `Minimal` (no window dots), or `None` (no header) | `Full` |

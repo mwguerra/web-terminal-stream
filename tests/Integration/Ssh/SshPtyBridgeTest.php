@@ -50,6 +50,81 @@ describe('SSH PTY bridge against the docker sshd container', function () {
         expect(pollPtyOutput($this->bridge, 'wts-pw-1337'))->toContain('wts-pw-1337');
     });
 
+    it('opens in the working directory', function () {
+        $ssh = sshTestConfig();
+        $config = ConnectionConfig::sshWithKey(
+            host: $ssh['host'],
+            username: $ssh['username'],
+            privateKey: file_get_contents($ssh['key_path']),
+            port: $ssh['port'],
+            workingDirectory: '/tmp',
+        );
+
+        $this->bridge = makeSshBridge($config);
+        $this->bridge->start();
+        $this->bridge->write("echo wts-cwd-$((4000+1))-\$(pwd)\n");
+
+        expect(pollPtyOutput($this->bridge, 'wts-cwd-4001-/tmp'))->toContain('wts-cwd-4001-/tmp');
+    });
+
+    it('becomes the runAs account in its directory, runs the startup command, and exit ends the session', function () {
+        $ssh = sshTestConfig();
+        $config = ConnectionConfig::fromArray([
+            'type' => 'ssh',
+            'host' => $ssh['host'],
+            'port' => $ssh['port'],
+            'username' => 'root',
+            'private_key' => file_get_contents($ssh['key_path']),
+            'working_directory' => '/srv/app',
+            'run_as' => 'wts-app',
+            'startup_command' => 'export WTS_FIRST=$((5000+5))',
+        ]);
+
+        $this->bridge = makeSshBridge($config);
+        $this->bridge->start();
+        $this->bridge->write("echo wts-as-\$(whoami)-\$(pwd)-\$HOME-\$WTS_FIRST\n");
+
+        expect(pollPtyOutput($this->bridge, 'wts-as-wts-app-/srv/app-/home/wts-app-5005'))
+            ->toContain('wts-as-wts-app-/srv/app-/home/wts-app-5005');
+
+        // exec: leaving the account's shell ends the shell, never back to root.
+        $after = '';
+
+        try {
+            $this->bridge->write("exit\n");
+            usleep(800_000);
+            $this->bridge->write("echo wts-after-\$(whoami)\n");
+            $deadline = microtime(true) + 3;
+            while (microtime(true) < $deadline) {
+                $after .= $this->bridge->read();
+                usleep(100_000);
+            }
+        } catch (Throwable) {
+            // The channel is gone: that is the expected end.
+        }
+
+        expect($after)->not->toContain('wts-after-root');
+    });
+
+    it('starts in the runAs home when that account cannot enter the directory', function () {
+        $ssh = sshTestConfig();
+        $config = ConnectionConfig::fromArray([
+            'type' => 'ssh',
+            'host' => $ssh['host'],
+            'port' => $ssh['port'],
+            'username' => 'root',
+            'private_key' => file_get_contents($ssh['key_path']),
+            'working_directory' => '/root',
+            'run_as' => 'wts-app',
+        ]);
+
+        $this->bridge = makeSshBridge($config);
+        $this->bridge->start();
+        $this->bridge->write("echo wts-home-$((6000+6))-\$(pwd)\n");
+
+        expect(pollPtyOutput($this->bridge, 'wts-home-6006-/home/wts-app'))->toContain('wts-home-6006-/home/wts-app');
+    });
+
     it('authenticates with the committed private key', function () {
         $ssh = sshTestConfig();
         $config = ConnectionConfig::sshWithKey(

@@ -1,22 +1,10 @@
 parameters:
 	ignoreErrors:
 		-
-			message: '#^Negated boolean expression is always false\.$#'
-			identifier: booleanNot.alwaysFalse
-			count: 1
-			path: src/Console/Commands/TerminalInstallCommand.php
-
-		-
 			message: '#^Call to an undefined static method MWGuerra\\WebTerminalStream\\Models\\TerminalLog\:\:olderThan\(\)\.$#'
 			identifier: staticMethod.notFound
 			count: 1
 			path: src/Console/Commands/TerminalLogsCleanupCommand.php
-
-		-
-			message: '#^Negated boolean expression is always false\.$#'
-			identifier: booleanNot.alwaysFalse
-			count: 1
-			path: src/Console/Commands/TerminalMakePageCommand.php
 
 		-
 			message: '#^Parameter \#1 \$array \(list\<string\>\) of array_values is already a list, call has no effect\.$#'
@@ -81,18 +69,6 @@ parameters:
 		-
 			message: '#^Property MWGuerra\\WebTerminalStream\\Livewire\\StreamWorkspace\:\:\$keymap \(array\{prefix\: string\|null, prefix_timeout\: int, bindings\: array\<string, list\<string\>\>\}\) does not accept default value of type array\{\}\.$#'
 			identifier: property.defaultValue
-			count: 1
-			path: src/Livewire/StreamWorkspace.php
-
-		-
-			message: '#^Result of && is always true\.$#'
-			identifier: booleanAnd.alwaysTrue
-			count: 1
-			path: src/Livewire/StreamWorkspace.php
-
-		-
-			message: '#^Result of \|\| is always true\.$#'
-			identifier: booleanOr.alwaysTrue
 			count: 1
 			path: src/Livewire/StreamWorkspace.php
 

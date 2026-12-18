@@ -7,7 +7,7 @@ use Illuminate\Support\Str;
 use MWGuerra\WebTerminalStream\Tests\IntegrationTestCase;
 use MWGuerra\WebTerminalStream\WebSocket\ReactPhpWebSocketServer;
 use WebSocket\Client as WsClient;
-use WebSocket\Exception\Exception as WsException;
+use WebSocket\Exception\ExceptionInterface as WsException;
 use WebSocket\Message\Close as WsClose;
 use WebSocket\Message\Text as WsText;
 

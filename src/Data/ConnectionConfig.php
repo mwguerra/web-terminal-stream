@@ -27,6 +27,8 @@ readonly class ConnectionConfig
      * @param  string|null  $workingDirectory  Working directory for command execution
      * @param  array<string, string>  $environment  Additional environment variables
      * @param  string|null  $route  Opaque value for the application's SshDialer (how to reach the host); never shown
+     * @param  string|null  $runAs  SSH only: once logged in (as root), switch to this account (`runuser`) — an `exit` ends the session
+     * @param  string|null  $startupCommand  SSH only: a command run in the shell as soon as it opens (after `cd` and `runAs`)
      */
     public function __construct(
         public ConnectionType $type,
@@ -40,6 +42,8 @@ readonly class ConnectionConfig
         public ?string $workingDirectory = null,
         public array $environment = [],
         public ?string $route = null,
+        public ?string $runAs = null,
+        public ?string $startupCommand = null,
     ) {
         $this->validate();
     }
@@ -135,6 +139,8 @@ readonly class ConnectionConfig
             workingDirectory: $config['working_directory'] ?? null,
             environment: $config['environment'] ?? [],
             route: is_string($config['route'] ?? null) ? $config['route'] : null,
+            runAs: self::filledString($config['run_as'] ?? null),
+            startupCommand: self::filledString($config['startup_command'] ?? null),
         );
     }
 
@@ -176,6 +182,7 @@ readonly class ConnectionConfig
             'port' => $this->port,
             'timeout' => $this->timeout,
             'working_directory' => $this->workingDirectory,
+            'run_as' => $this->runAs,
             'uses_key_auth' => $this->usesKeyAuthentication(),
         ];
     }
@@ -200,7 +207,11 @@ readonly class ConnectionConfig
             'timeout' => $this->timeout,
             'working_directory' => $this->workingDirectory,
             'environment' => $this->environment,
-        ] + ($this->route !== null ? ['route' => $this->route] : []);
+        ] + array_filter([
+            'route' => $this->route,
+            'run_as' => $this->runAs,
+            'startup_command' => $this->startupCommand,
+        ], fn (?string $value): bool => $value !== null);
     }
 
     /**
@@ -210,6 +221,10 @@ readonly class ConnectionConfig
      */
     private function validate(): void
     {
+        if ($this->runAs !== null && preg_match('/^[a-z_][a-z0-9_-]{0,31}$/i', $this->runAs) !== 1) {
+            throw new InvalidArgumentException('runAs must be a plain account name.');
+        }
+
         if ($this->type->requiresCredentials()) {
             if ($this->host === null || $this->host === '') {
                 throw new InvalidArgumentException(
@@ -239,5 +254,50 @@ readonly class ConnectionConfig
         if ($this->port !== null && ($this->port < 1 || $this->port > 65535)) {
             throw new InvalidArgumentException('Port must be between 1 and 65535');
         }
+    }
+
+    /**
+     * The line typed into an SSH shell as soon as it opens, or null when
+     * there is nothing to do: change to the working directory, switch to the
+     * runAs account (with `exec`, so leaving that shell ends the session —
+     * never back to the login account), then run the startup command.
+     */
+    public function sshStartupLine(): ?string
+    {
+        if ($this->type !== ConnectionType::SSH) {
+            return null;
+        }
+
+        $steps = [];
+
+        if ($this->workingDirectory !== null && $this->workingDirectory !== '') {
+            $steps[] = 'cd -- '.escapeshellarg($this->workingDirectory).($this->runAs !== null ? ' 2>/dev/null || cd' : '');
+        }
+
+        if ($this->runAs === null) {
+            if ($this->startupCommand !== null) {
+                $steps[] = $this->startupCommand;
+            }
+
+            // A leading space keeps the line out of the shell history.
+            return $steps === [] ? null : ' '.implode('; ', $steps);
+        }
+
+        $steps[] = 'clear';
+
+        if ($this->startupCommand !== null) {
+            $steps[] = $this->startupCommand;
+        }
+
+        $steps[] = 'exec bash -l';
+        $user = escapeshellarg($this->runAs);
+
+        return ' exec runuser -u '.$user.' -- env HOME="$(getent passwd '.$user.' | cut -d: -f6)" USER='.$user.' LOGNAME='.$user
+            .' bash -c '.escapeshellarg(implode('; ', $steps));
+    }
+
+    private static function filledString(mixed $value): ?string
+    {
+        return is_string($value) && trim($value) !== '' ? str_replace(["\r", "\n"], ' ', $value) : null;
     }
 }

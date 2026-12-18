@@ -165,6 +165,12 @@ class TerminalPtyBridge
         $ssh->write('', SSH2::CHANNEL_SHELL);
         $ssh->setTimeout(0.01);
         $this->sshShell = $ssh;
+
+        // Working directory, another account, a first command: one line,
+        // typed before anything the browser sends (ConnectionConfig::sshStartupLine).
+        if (($line = $this->config->sshStartupLine()) !== null) {
+            $ssh->write($line."\n");
+        }
         // SSH sessions use pid -1 (sentinel) since there's no local process
         $this->registry->register($this->sessionId, -1, $this->userId);
     }
@@ -378,8 +384,15 @@ class TerminalPtyBridge
 
     public function __destruct()
     {
-        if ($this->isRunning()) {
-            $this->terminate();
+        // Runs wherever the last reference goes away — inside the event loop's
+        // own cleanup, too. A transport that is already gone must not throw
+        // from here: that would escape the catch that is evicting this bridge.
+        try {
+            if ($this->isRunning()) {
+                $this->terminate();
+            }
+        } catch (\Throwable) {
+            // Nothing left to end.
         }
     }
 }

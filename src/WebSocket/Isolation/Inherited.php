@@ -27,6 +27,7 @@ final class Inherited
 
         try {
             if ($app->resolved('redis')) {
+                /** @var \Illuminate\Redis\RedisManager $redis */
                 $redis = $app->make('redis');
 
                 foreach ((array) $redis->connections() as $name => $connection) {

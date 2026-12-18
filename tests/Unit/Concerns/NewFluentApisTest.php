@@ -110,3 +110,34 @@ describe('removed legacy API', function () {
             ->and($params)->not->toHaveKey('streamTheme');
     });
 });
+
+describe('runAs() and startupCommand()', function () {
+    it('merge into the connection config, closures included', function () {
+        $config = (new TerminalBuilder)
+            ->ssh(host: 'h', username: 'root', password: 'p')
+            ->workingDirectory('/home/app/current')
+            ->runAs(fn (): string => 'app')
+            ->startupCommand('php -v')
+            ->getConnectionConfig();
+
+        expect($config)->toMatchArray([
+            'working_directory' => '/home/app/current',
+            'run_as' => 'app',
+            'startup_command' => 'php -v',
+        ]);
+    });
+
+    it('never override what the connection config already says', function () {
+        $config = (new TerminalBuilder)
+            ->ssh(['host' => 'h', 'username' => 'root', 'password' => 'p', 'run_as' => 'deploy'])
+            ->runAs('app')
+            ->getConnectionConfig();
+
+        expect($config['run_as'])->toBe('deploy');
+    });
+
+    it('add nothing when unset', function () {
+        expect((new TerminalBuilder)->ssh(host: 'h', username: 'root', password: 'p')->getConnectionConfig())
+            ->not->toHaveKeys(['run_as', 'startup_command']);
+    });
+});
