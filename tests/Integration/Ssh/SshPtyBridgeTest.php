@@ -106,6 +106,39 @@ describe('SSH PTY bridge against the docker sshd container', function () {
         expect($after)->not->toContain('wts-after-root');
     });
 
+    it('never opens a second shell once the first one ended, whatever is typed after exit', function () {
+        $ssh = sshTestConfig();
+        $this->bridge = makeSshBridge(ConnectionConfig::fromArray([
+            'type' => 'ssh',
+            'host' => $ssh['host'],
+            'port' => $ssh['port'],
+            'username' => 'root',
+            'private_key' => file_get_contents($ssh['key_path']),
+            'run_as' => 'wts-app',
+        ]));
+        $this->bridge->start();
+        $this->bridge->write("echo wts-up-$((7000+7))\n");
+        pollPtyOutput($this->bridge, 'wts-up-7007');
+        $this->bridge->write("exit\n");
+
+        // Reading the end of the shell and typing on: phpseclib answers either
+        // with a new shell of the login account, which is root here.
+        $after = '';
+        $deadline = microtime(true) + 3;
+        while (microtime(true) < $deadline) {
+            try {
+                $after .= $this->bridge->read();
+                $this->bridge->write("echo wts-after-\$(whoami)\n");
+            } catch (Throwable) {
+                // Refused: what must happen.
+            }
+            usleep(50_000);
+        }
+
+        expect($after)->not->toContain('wts-after-root')
+            ->and($this->bridge->isRunning())->toBeFalse();
+    });
+
     it('starts in the runAs home when that account cannot enter the directory', function () {
         $ssh = sshTestConfig();
         $config = ConnectionConfig::fromArray([

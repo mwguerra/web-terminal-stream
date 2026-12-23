@@ -333,7 +333,9 @@ class TerminalPtyBridge
     public function isRunning(): bool
     {
         if ($this->sshShell !== null) {
-            return $this->sshShell->isConnected();
+            // The transport outlives the shell: the session is the shell.
+            return $this->sshShell->isConnected()
+                && (! $this->sshShell instanceof InteractiveSsh || $this->sshShell->isShellOpen());
         }
 
         if ($this->process === null) {
@@ -388,7 +390,7 @@ class TerminalPtyBridge
         // own cleanup, too. A transport that is already gone must not throw
         // from here: that would escape the catch that is evicting this bridge.
         try {
-            if ($this->isRunning()) {
+            if ($this->sshShell !== null || $this->isRunning()) {
                 $this->terminate();
             }
         } catch (\Throwable) {

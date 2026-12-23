@@ -602,7 +602,8 @@ class ReactPhpWebSocketServer
 
             $bridge->write($payload);
         } catch (\Throwable) {
-            $this->closeSession($id, self::CLOSE_ERROR, 'session error');
+            // Typed into a shell that has just ended: an end, not an error.
+            $this->closeAfterFailure($id, $bridge);
         }
     }
 

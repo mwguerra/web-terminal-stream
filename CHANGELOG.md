@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.1] - 2026-12-23
+
+### Security
+
+- An SSH session opens **one** shell. phpseclib opens a new one when it reads or writes on a closed channel, as the account that logged in: in a session handed to another account with `runAs()`, anything typed right after `exit` could land in a shell of the login account (root). The session now ends with its shell; `isRunning()` answers for the shell, not only for the connection.
+
 ## [1.8.0] - 2026-12-18
 
 ### Added
