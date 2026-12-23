@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.2] - 2026-12-23
+
+### Security
+
+- With `runAs()` the switch of account is the session's own command (an SSH `exec` request on a PTY), no longer a line typed into a login shell: a Ctrl-C sent while that shell was starting, or a `runuser` that could not run, left the person in a shell of the login account (root). Such a session prints no login banner.
+
 ## [1.8.1] - 2026-12-23
 
 ### Security

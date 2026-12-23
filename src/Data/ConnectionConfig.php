@@ -257,8 +257,9 @@ readonly class ConnectionConfig
     }
 
     /**
-     * The line typed into an SSH shell as soon as it opens, or null when
-     * there is nothing to do: change to the working directory, switch to the
+     * The line typed into an SSH shell as soon as it opens — with runAs, the
+     * command the session runs INSTEAD of a login shell —, or null when there
+     * is nothing to do: change to the working directory, switch to the
      * runAs account (with `exec`, so leaving that shell ends the session —
      * never back to the login account), then run the startup command.
      */

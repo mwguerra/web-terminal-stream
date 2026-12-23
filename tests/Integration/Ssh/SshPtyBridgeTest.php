@@ -139,6 +139,54 @@ describe('SSH PTY bridge against the docker sshd container', function () {
             ->and($this->bridge->isRunning())->toBeFalse();
     });
 
+    it('has no login shell to fall into: an early Ctrl-C ends the session or changes nothing', function (int $waitUs) {
+        $ssh = sshTestConfig();
+        $this->bridge = makeSshBridge(ConnectionConfig::fromArray([
+            'type' => 'ssh',
+            'host' => $ssh['host'],
+            'port' => $ssh['port'],
+            'username' => 'root',
+            'private_key' => file_get_contents($ssh['key_path']),
+            'run_as' => 'wts-app',
+        ]));
+        $this->bridge->start();
+        usleep($waitUs);
+
+        $said = '';
+        $deadline = microtime(true) + 2.5;
+        $this->bridge->write("\x03\x03");
+        while (microtime(true) < $deadline) {
+            try {
+                $this->bridge->write("echo wts-early-\$(whoami)\n");
+                $said .= $this->bridge->read();
+            } catch (Throwable) {
+                break;
+            }
+            usleep(50_000);
+        }
+
+        expect($said)->not->toContain('wts-early-root');
+    })->with([0, 2_000, 10_000, 40_000]);
+
+    it('resizes the terminal of a runAs session', function () {
+        $ssh = sshTestConfig();
+        $this->bridge = makeSshBridge(ConnectionConfig::fromArray([
+            'type' => 'ssh',
+            'host' => $ssh['host'],
+            'port' => $ssh['port'],
+            'username' => 'root',
+            'private_key' => file_get_contents($ssh['key_path']),
+            'run_as' => 'wts-app',
+        ]));
+        $this->bridge->start();
+        $this->bridge->write("echo wts-ready-$((8000+8))\n");
+        pollPtyOutput($this->bridge, 'wts-ready-8008');
+        $this->bridge->resize(123, 45);
+        $this->bridge->write("echo wts-size-\$(stty size | tr ' ' x)\n");
+
+        expect(pollPtyOutput($this->bridge, 'wts-size-45x123'))->toContain('wts-size-45x123');
+    });
+
     it('starts in the runAs home when that account cannot enter the directory', function () {
         $ssh = sshTestConfig();
         $config = ConnectionConfig::fromArray([

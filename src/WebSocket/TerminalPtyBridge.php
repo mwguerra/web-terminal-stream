@@ -162,13 +162,18 @@ class TerminalPtyBridge
         //
         // See: https://github.com/mwguerra/web-terminal/issues/3
         $ssh->setTimeout(max(5, $this->config->timeout ?? 10));
-        $ssh->write('', SSH2::CHANNEL_SHELL);
+        $line = $this->config->sshStartupLine();
+        $asCommand = $line !== null && $this->config->runAs !== null;
+
+        // Another account: the switch is the session's own command, never a
+        // line typed into a shell of the login account (InteractiveSsh::openCommand).
+        $asCommand ? $ssh->openCommand($line) : $ssh->write('', SSH2::CHANNEL_SHELL);
         $ssh->setTimeout(0.01);
         $this->sshShell = $ssh;
 
-        // Working directory, another account, a first command: one line,
+        // Working directory, a first command: one line,
         // typed before anything the browser sends (ConnectionConfig::sshStartupLine).
-        if (($line = $this->config->sshStartupLine()) !== null) {
+        if ($line !== null && ! $asCommand) {
             $ssh->write($line."\n");
         }
         // SSH sessions use pid -1 (sentinel) since there's no local process
@@ -335,7 +340,7 @@ class TerminalPtyBridge
         if ($this->sshShell !== null) {
             // The transport outlives the shell: the session is the shell.
             return $this->sshShell->isConnected()
-                && (! $this->sshShell instanceof InteractiveSsh || $this->sshShell->isShellOpen());
+                && (! $this->sshShell instanceof InteractiveSsh || $this->sshShell->isTerminalOpen());
         }
 
         if ($this->process === null) {

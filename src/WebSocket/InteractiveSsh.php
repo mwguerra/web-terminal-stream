@@ -13,7 +13,7 @@ use phpseclib3\Net\SSH2;
  * phpseclib's setWindowSize() only records dimensions used by the pty-req
  * when the shell channel opens — it never informs an already-open shell.
  * Interactive terminals resize constantly, so this subclass adds the
- * RFC 4254 §6.7 "window-change" channel request for the shell channel.
+ * RFC 4254 §6.7 "window-change" channel request for the terminal's channel.
  *
  * And one shell per connection: phpseclib's read() and write() open a NEW
  * shell when the channel is closed — of the account that logged in. In a
@@ -36,21 +36,44 @@ class InteractiveSsh extends SSH2
     }
 
     /**
-     * Resize the remote PTY of the open shell channel.
+     * The session IS this command, on a PTY: no login shell exists behind it,
+     * so nothing typed early (a Ctrl-C while the profile runs) and no failure
+     * of the command can leave the person in one.
+     */
+    public function openCommand(string $command): void
+    {
+        $this->shellWasOpened = true;
+        $this->enablePTY();
+
+        if ($this->exec($command) !== true) {
+            throw new \RuntimeException('The server refused the session command');
+        }
+    }
+
+    /** Whether the channel the person types into is still open. */
+    public function isTerminalOpen(): bool
+    {
+        return $this->isShellOpen() || $this->isPTYOpen();
+    }
+
+    /**
+     * Resize the remote PTY of the open terminal.
      */
     public function sendWindowChange(int $columns, int $rows): void
     {
         // Keep the stored size in sync for any future pty-req.
         $this->setWindowSize($columns, $rows);
 
-        if (! isset($this->server_channels[self::CHANNEL_SHELL])) {
+        $channel = $this->isPTYOpen() ? self::CHANNEL_EXEC : self::CHANNEL_SHELL;
+
+        if (! isset($this->server_channels[$channel])) {
             return;
         }
 
         $packet = Strings::packSSH2(
             'CNsbN4',
             98, // NET_SSH2_MSG_CHANNEL_REQUEST (runtime-defined constant in phpseclib)
-            $this->server_channels[self::CHANNEL_SHELL],
+            $this->server_channels[$channel],
             'window-change',
             false, // want_reply
             $columns,
